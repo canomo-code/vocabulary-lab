@@ -1,8 +1,37 @@
-# Vocabulary Lab | Obsidian 英语词汇插件
+# Vocabulary Lab
+
+[中文说明](#中文说明) · [Download 0.19.2](https://github.com/canomo-code/vocabulary-lab/raw/0.19.2/downloads/vocabulary-lab-0.19.2.zip) · [Report an issue](https://github.com/canomo-code/vocabulary-lab/issues)
+
+Vocabulary Lab is an **Obsidian plugin for learning English while reading**. Save a word or phrase with its original sentence, group examples by meaning, and jump back to the paragraph where you found it. Search your vocabulary across notes or collect words in a basket to review later. The interface is in Chinese. Tested on Windows and Android.
+
+## Installation
+
+Requires Obsidian 1.14.4 or later.
+
+1. Download the [plugin ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.2/downloads/vocabulary-lab-0.19.2.zip) and extract the `vocabulary-lab` folder into `.obsidian/plugins/` inside your vault.
+2. Check that `main.js`, `styles.css` and `manifest.json` are directly inside `.obsidian/plugins/vocabulary-lab/`.
+3. Restart Obsidian and enable Vocabulary Lab under **Settings → Community plugins**. When updating, keep your existing `data.json`.
+
+## Usage
+
+1. Create two folders in your vault, such as `Reading` and `Words`. Under **Settings → Vocabulary Lab → 采集范围**, add `Reading` as a source (文稿来源) and select `Words` as the destination (词条保存到).
+2. In a note under `Reading`, write “A willow stood beside the river.” Select **willow**, choose **收集并编辑** (collect and edit), enter a definition, and click **确认保存** (save). On Android, long-press to select text.
+3. Saving creates `Words/VOC-willow.md` and turns the selected text into an internal link. The plugin adds a block ID to the source paragraph if needed. Choose **放入词篓** (add to basket) to defer editing without changing the source note.
+4. Run **打开词汇书** (open vocabulary book) from the command palette. Search for *willow* and click **返回原文** to revisit the original passage.
+
+Removing the final example moves the entire vocabulary note, including handwritten additions, to the vault trash. Review the affected notes before confirming.
+
+## Privacy and external services
+
+Manual collection, search and review work offline without an account. Optional AI lookup sends selected text, configured context (a paragraph by default), relevant definitions and any custom instructions to DeepSeek or the compatible endpoint you configure. The provider may require an account and charge for requests. Keys are stored using Obsidian SecretStorage.
+
+You can choose a JSON style file outside the vault. Clicking **复制** in the style dialog writes the displayed JSON to your clipboard. The plugin does not read your clipboard or collect telemetry.
+
+## 中文说明
 
 **在 Obsidian 里读英文、收生词，复习时回到第一次读到它的那句话。**
 
-[下载 0.19.1 安装包](https://github.com/canomo-code/vocabulary-lab/raw/main/downloads/vocabulary-lab-0.19.1.zip) · [安装](#安装) · [第一次收词](#第一次收词) · [样式手册](docs/样式导入.md) · [反馈问题](https://github.com/canomo-code/vocabulary-lab/issues)
+[下载 0.19.2 安装包](https://github.com/canomo-code/vocabulary-lab/raw/0.19.2/downloads/vocabulary-lab-0.19.2.zip) · [安装](#安装) · [第一次收词](#第一次收词) · [样式手册](docs/样式导入.md) · [反馈问题](https://github.com/canomo-code/vocabulary-lab/issues)
 
 **Obsidian 1.14.4+** · Windows / Android · 中文界面 · 作者 [Canomo](https://github.com/canomo-code)
 
@@ -27,7 +56,7 @@ Vocabulary Lab 是一款用于英文精读和听力文稿学习的 **[Obsidian](
 
 ## 安装
 
-1. 下载 [vocabulary-lab-0.19.1.zip](https://github.com/canomo-code/vocabulary-lab/raw/main/downloads/vocabulary-lab-0.19.1.zip)。GitHub 的 **Code → Download ZIP** 下载的是源码。
+1. 下载 [vocabulary-lab-0.19.2.zip](https://github.com/canomo-code/vocabulary-lab/raw/0.19.2/downloads/vocabulary-lab-0.19.2.zip)。GitHub 的 **Code → Download ZIP** 下载的是源码。
 2. 解压，把整个 `vocabulary-lab` 文件夹放进目标库的 `.obsidian/plugins/`。Android 文件管理器可能需要先开启「显示隐藏文件」。更改过 Obsidian 配置目录的用户请使用实际路径。
 3. 重新加载 Obsidian，在 **设置 → 第三方插件** 中启用 **Vocabulary Lab**。若插件未出现，请检查是否多套了一层同名目录。
 
@@ -102,7 +131,7 @@ Vocabulary Lab 是一款用于英文精读和听力文稿学习的 **[Obsidian](
 
 - 手动收录、编辑和复习可离线使用，无需注册插件账号。插件不含广告或使用情况遥测。
 - AI 查词及释义建议会向你配置的服务发送请求。默认地址为 `https://api.deepseek.com`，也可指定兼容 Chat Completions 的服务。服务商可能要求注册账号、提供 API 密钥并按用量收费。发送内容和范围见下文。
-- 词条和来源文稿保存在当前库内。导入样式时可读取你主动选择的库外 JSON 文件，导出时由系统处理下载或复制到剪贴板。样式文件无需上传。
+- 词条和来源文稿保存在当前库内。导入样式时可读取你主动选择的库外 JSON 文件，导出时由系统处理下载或复制到剪贴板。样式文件无需上传。只有点击「复制」才将编辑框中的样式文本写入剪贴板，插件不会读取剪贴板。
 
 ## AI 查词与隐私
 

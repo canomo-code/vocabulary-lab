@@ -1,38 +1,43 @@
 name: Publish Obsidian plugin
 on:
   push:
-    branches: [main]
-    paths: [RELEASE.md]
     tags: ['*.*.*']
 permissions:
-  contents: write
+  contents: read
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check the packaged plugin
+      - name: Build and compare with the manual download
         shell: bash
         run: |
           set -euo pipefail
-          version=$(jq -er .version manifest.json)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$version" = "$GITHUB_REF_NAME"; fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
+          test "$(jq -r .version manifest.json)" = "$GITHUB_REF_NAME"
+          npm ci --ignore-scripts
+          npm test
+          npm run build
           cd downloads
           sha256sum -c SHA256SUMS.txt
-          unzip -q "vocabulary-lab-$version.zip"
-          diff -w ../manifest.json vocabulary-lab/manifest.json
-          diff -w ../styles.css vocabulary-lab/styles.css
-          test -s vocabulary-lab/main.js
-      - name: Publish the ZIP and Obsidian plugin files
+          unzip -q "vocabulary-lab-$GITHUB_REF_NAME.zip"
+          for f in main.js styles.css; do
+            cmp "../dist/vocabulary-lab/$f" "vocabulary-lab/$f"
+          done
+          diff --strip-trailing-cr ../manifest.json vocabulary-lab/manifest.json
+      - name: Attest verified plugin files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: 'downloads/vocabulary-lab/*'
+      - name: Publish Obsidian assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="$VERSION"
-          gh release create "$version" --verify-tag \
-            --title "Vocabulary Lab $version" --notes-file RELEASE.md \
-            "downloads/vocabulary-lab-$version.zip" downloads/SHA256SUMS.txt \
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Vocabulary Lab $GITHUB_REF_NAME" --notes-file RELEASE.md \
             downloads/vocabulary-lab/{main.js,manifest.json,styles.css}
