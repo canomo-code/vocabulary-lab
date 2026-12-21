@@ -98,6 +98,12 @@ Vocabulary Lab 是一款用于英文精读和听力文稿学习的 **[Obsidian](
 
 想试试自定义样式？打开[青玉示例](docs/jade.json)，复制 JSON 到「设置 → Vocabulary Lab → 阅读外观 → 自定义样式文件 → 导入 / 导出」，点击「应用」。也可以选择 JSON 文件导入。每台设备有一个自定义槽位，替换前可先导出备份。详见[样式开发与导入手册](docs/样式导入.md)。
 
+## 网络、费用和文件访问
+
+- 手动收录、编辑和复习可离线使用，无需注册插件账号。插件不含广告或使用情况遥测。
+- AI 查词及释义建议会向你配置的服务发送请求。默认地址为 `https://api.deepseek.com`，也可指定兼容 Chat Completions 的服务。服务商可能要求注册账号、提供 API 密钥并按用量收费。发送内容和范围见下文。
+- 词条和来源文稿保存在当前库内。导入样式时可读取你主动选择的库外 JSON 文件，导出时由系统处理下载或复制到剪贴板。样式文件无需上传。
+
 ## AI 查词与隐私
 
 AI 功能可选。在「AI 释义」中核对服务地址和模型，保存自己的 API Key。支持兼容 Chat Completions 的服务。密钥交给 Obsidian SecretStorage 保存，接口用量及费用由所选服务决定。
@@ -139,3 +145,7 @@ npm run build
 构建产物位于 `dist/vocabulary-lab/`，将该目录复制到测试库的插件目录即可。单元测试使用虚构数据和模拟响应，不需要真实 API Key。
 
 如需[提交问题](https://github.com/canomo-code/vocabulary-lab/issues)，请附上 Obsidian 版本、插件版本、操作系统、复现步骤和脱敏后的示例。请勿上传密钥、完整配置或私人笔记。
+
+## 许可协议
+
+[MIT License](LICENSE) · Copyright © 2026 Canomo
