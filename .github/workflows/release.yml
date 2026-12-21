@@ -1,7 +1,9 @@
 name: Publish Obsidian plugin
 on:
   push:
-    tags: ['[0-9]+.[0-9]+.[0-9]+']
+    branches: [main]
+    paths: [RELEASE.md]
+    tags: ['*.*.*']
 permissions:
   contents: write
 jobs:
@@ -15,10 +17,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(jq -r .version manifest.json)" = "$GITHUB_REF_NAME"
+          version=$(jq -er .version manifest.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$version" = "$GITHUB_REF_NAME"; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
           cd downloads
           sha256sum -c SHA256SUMS.txt
-          unzip -q "vocabulary-lab-$GITHUB_REF_NAME.zip"
+          unzip -q "vocabulary-lab-$version.zip"
           diff -w ../manifest.json vocabulary-lab/manifest.json
           diff -w ../styles.css vocabulary-lab/styles.css
           test -s vocabulary-lab/main.js
@@ -26,7 +31,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag \
-            --title "Vocabulary Lab $GITHUB_REF_NAME" --notes-file RELEASE.md \
-            "downloads/vocabulary-lab-$GITHUB_REF_NAME.zip" downloads/SHA256SUMS.txt \
+          version="$VERSION"
+          gh release create "$version" --verify-tag \
+            --title "Vocabulary Lab $version" --notes-file RELEASE.md \
+            "downloads/vocabulary-lab-$version.zip" downloads/SHA256SUMS.txt \
             downloads/vocabulary-lab/{main.js,manifest.json,styles.css}
