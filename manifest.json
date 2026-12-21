@@ -3,7 +3,7 @@
   "name": "Vocabulary Lab",
   "version": "0.19.1",
   "minAppVersion": "1.14.4",
-  "description": "在指定目录中采集词汇、回看原文语境，支持词汇书全文搜索和可选 AI 释义。",
+  "description": "Collect English words and phrases in Markdown notes, review their original context, and search your vocabulary with optional AI definitions.",
   "author": "Canomo",
   "isDesktopOnly": false
 }
