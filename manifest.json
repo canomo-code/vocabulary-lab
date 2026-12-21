@@ -1,0 +1,9 @@
+{
+  "id": "vocabulary-lab",
+  "name": "Vocabulary Lab",
+  "version": "0.19.1",
+  "minAppVersion": "1.14.4",
+  "description": "在指定目录中采集词汇、回看原文语境，支持词汇书全文搜索和可选 AI 释义。",
+  "author": "Canomo",
+  "isDesktopOnly": false
+}

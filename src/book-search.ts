@@ -1,0 +1,282 @@
+import { setIcon, type TFile } from 'obsidian'
+
+import type { Entry } from './store'
+const clean = (s: string) => s.normalize('NFC').trim().replace(/\s+/g, ' ')
+const fold = (s: string) => clean(s).toLowerCase()
+const labels = {
+  word: '词头',
+  extra: '自定义字段',
+  zh: '中文释义',
+  en: '英文释义',
+  example: '原文例句',
+  meaning: '文中意思',
+}
+type Kind = keyof typeof labels
+type Row = { kind: Kind; text: string; key: string; target: string; detail: string }
+type Hit = { row: Row; index: number }
+export function searchRows(entry: Entry) {
+  const rows: Row[] = []
+  const add = (kind: Kind, value: string, id: string, detail: string) => {
+    const text = clean(value)
+    if (text) rows.push({ kind, text, key: text.toLowerCase(), target: kind + '-' + id, detail })
+  }
+  entry.senses.forEach((s, i) => {
+    const sense = '义项 ' + (i + 1)
+    add('zh', s.zh, s.id, sense)
+    add('en', s.en, s.id, sense)
+    Object.entries(s.extra || {}).forEach(([name, value], i) =>
+      add('extra', value, s.id + '-' + i, name + ' · ' + sense),
+    )
+    entry.contexts
+      .filter((c) => c.senseId === s.id)
+      .forEach((c, j) => {
+        const label = sense + ' · 例句 ' + (j + 1)
+        add('example', c.sentence, c.id, label)
+        add('meaning', c.meaning, c.id, label)
+      })
+  })
+  return rows
+}
+function snippet(el: HTMLElement, text: string, q: string, full = false) {
+  const key = text.toLowerCase(),
+    at = key.indexOf(q)
+  if (at < 0) {
+    el.setText(text)
+    return
+  }
+  let start = full ? 0 : Math.max(0, at - 28)
+  const end = full ? text.length : Math.min(text.length, start + Math.max(90, q.length + 40))
+  if (start) el.appendText('…')
+  while (start < end) {
+    const i = key.indexOf(q, start)
+    if (i < 0 || i + q.length > end) break
+    el.appendText(text.slice(start, i))
+    el.createEl('mark', { text: text.slice(i, i + q.length) })
+    start = i + q.length
+  }
+  el.appendText(text.slice(start, end) + (end < text.length ? '…' : ''))
+}
+
+export function bookSearch(
+  wrap: HTMLElement,
+  files: TFile[],
+  current: () => boolean,
+  readRows: (file: TFile) => Promise<Row[] | null>,
+  locate: (index: number, target: string) => Promise<void>,
+) {
+  const bar = wrap.createDiv('vl-find')
+  const icon = bar.createSpan()
+  setIcon(icon, 'search')
+  const input = bar.createEl('input', {
+    type: 'search',
+    placeholder: '搜索全部词条',
+    attr: {
+      'aria-label': '搜索全部词条',
+      autocomplete: 'off',
+      spellcheck: 'false',
+      enterkeyhint: 'search',
+    },
+  })
+  const scope = bar.createEl('select', { cls: 'vl-scope', attr: { 'aria-label': '搜索范围' } })
+  scope.createEl('option', { value: 'all', text: '全部' })
+  for (const [value, text] of Object.entries(labels)) scope.createEl('option', { text, value })
+  const close = bar.createEl('button', { attr: { 'aria-label': '清空搜索' } })
+  setIcon(close, 'x')
+  const menu = bar.createDiv('vl-matches')
+  menu.hidden = close.hidden = true
+  const words: Hit[] = files.map((file, index) => {
+    const text = clean(file.basename.slice(4))
+    return { index, row: { text, key: text.toLowerCase(), target: '', kind: 'word', detail: '' } }
+  })
+  let matches: Hit[] = [],
+    active = 0,
+    ready = false,
+    building = false,
+    failed = 0,
+    query = ''
+  const rows: Hit[][] = []
+  async function build() {
+    if (building || ready) return
+    building = true
+    let last = performance.now()
+    for (let start = 0; start < files.length; start += 16) {
+      if (!current()) return
+      await Promise.all(
+        files.slice(start, start + 16).map(async (file, j) => {
+          const fields = await readRows(file)
+          if (!fields) failed++
+          rows[start + j] = fields?.map((row) => ({ row, index: start + j })) || []
+        }),
+      )
+      if (performance.now() - last > 5) {
+        const status = menu.querySelector<HTMLElement>('[role=status]')
+        if (!menu.hidden && scope.value !== 'word' && status)
+          status.setText(
+            '正在索引正文 ' + Math.min(start + 16, files.length) + ' / ' + files.length,
+          )
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+        last = performance.now()
+      }
+    }
+    if (!current()) return
+    ready = true
+    if (!menu.hidden && scope.value !== 'word') search(true)
+  }
+  const size = 8
+  const hide = () => {
+    menu.hidden = true
+    input.setAttribute('aria-expanded', 'false')
+  }
+  const reset = () => {
+    hide()
+    input.value = ''
+    close.hidden = true
+    input.blur()
+  }
+  const choose = (i: number) => {
+    const item = matches[i]
+    if (!item) return
+    reset()
+    void locate(item.index, item.row.target)
+  }
+  function draw() {
+    menu.empty()
+    menu.hidden = false
+    input.setAttribute('aria-expanded', 'true')
+    const start = Math.floor(active / size) * size
+    const top = menu.createDiv('vl-find-top')
+    top.createSpan({
+      text:
+        (!ready && scope.value !== 'word'
+          ? '正在索引正文…'
+          : matches.length
+            ? '共 ' + matches.length + ' 项'
+            : '未找到匹配内容') +
+        (failed && scope.value !== 'word' ? ' · ' + failed + ' 条无法读取' : ''),
+      attr: { role: 'status' },
+    })
+    if (matches.length > size) {
+      for (const d of [-1, 1]) {
+        const btn = top.createEl('button', { attr: { 'aria-label': d < 0 ? '上一页' : '下一页' } })
+        setIcon(btn, d < 0 ? 'chevron-left' : 'chevron-right')
+        btn.disabled = d < 0 ? start === 0 : start + size >= matches.length
+        btn.onclick = () => {
+          active = start + d * size
+          draw()
+        }
+      }
+    }
+    const list = menu.createDiv('vl-find-list')
+    matches.slice(start, start + size).forEach(({ row: item, index }, j) => {
+      const i = start + j
+      const b = list.createEl('button', { cls: 'vl-match', attr: { 'data-index': String(index) } })
+      b.dataset.target = item.target
+      b.dataset.kind = item.kind
+      const line = b.createSpan({ cls: 'vl-result-title' })
+      const name = line.createSpan()
+      if (item.kind === 'word') snippet(name, item.text, query, true)
+      else name.setText(words[index].row.text)
+      line.createEl('small', {
+        text:
+          item.kind === 'word'
+            ? '第 ' + (index + 1) + ' 词'
+            : item.kind === 'extra'
+              ? item.detail
+              : labels[item.kind] + ' · ' + item.detail,
+      })
+      if (item.kind !== 'word') snippet(b.createSpan({ cls: 'vl-snippet' }), item.text, query)
+      b.toggleClass('is-active', active === i)
+      b.onclick = () => choose(i)
+    })
+    if (active === start) return
+    const selected = list.querySelector<HTMLElement>('.is-active')
+    if (selected)
+      list.scrollTop = Math.max(0, selected.offsetTop + selected.offsetHeight - list.clientHeight)
+  }
+  const search = (keep = false) => {
+    const q = fold(input.value)
+    close.hidden = !input.value
+    if (!q) {
+      hide()
+      return
+    }
+    query = q
+    const exact: Hit[] = [],
+      prefix: Hit[] = [],
+      part: Hit[] = []
+    const scopeKey = scope.value
+    if (scopeKey === 'all' || scopeKey === 'word') {
+      for (const w of words) {
+        if (w.row.key === q) exact.push(w)
+        else if (w.row.key.startsWith(q)) prefix.push(w)
+        else if (w.row.key.includes(q)) part.push(w)
+      }
+    }
+    matches = exact.concat(prefix, part)
+    if (scopeKey !== 'word') {
+      if (!ready) void build()
+      else
+        for (let index = 0; index < rows.length; index++) {
+          for (const hit of rows[index]) {
+            const { row } = hit
+            if ((scopeKey === 'all' || scopeKey === row.kind) && row.key.includes(q))
+              matches.push(hit)
+          }
+        }
+    }
+    if (!keep) active = 0
+    draw()
+  }
+  input.oninput = () => search()
+  input.onfocus = () => {
+    if (menu.hidden) search()
+  }
+  input.onclick = () => {
+    if (menu.hidden) search()
+  }
+  scope.onchange = () => search()
+  close.onclick = reset
+  bar.onpointerdown = (e) => {
+    if ((e.target as Element).closest('button') && e.pointerType === 'mouse') e.preventDefault()
+  }
+  bar.addEventListener('focusout', (e) => {
+    if (e.relatedTarget && !bar.contains(e.relatedTarget as Node)) hide()
+  })
+  wrap.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (!bar.contains(e.target as Node)) hide()
+    },
+    true,
+  )
+  bar.onkeydown = (e) => {
+    if (e.isComposing) return
+    if (e.key === 'Escape') {
+      e.stopPropagation()
+      e.preventDefault()
+      reset()
+      return
+    }
+    if (menu.hidden || e.target !== input) return
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      choose(active)
+    } else if (matches.length && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
+      e.preventDefault()
+      const previous = active
+      active = (active + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length
+      if (Math.floor(previous / size) !== Math.floor(active / size)) draw()
+      else {
+        const list = menu.querySelector<HTMLElement>('.vl-find-list')!
+        const selected = list.children[active % size] as HTMLElement
+        list.children[previous % size].removeClass('is-active')
+        selected.addClass('is-active')
+        const top = selected.getBoundingClientRect().top - list.getBoundingClientRect().top
+        if (top < 0) list.scrollTop += top
+        else if (top + selected.offsetHeight > list.clientHeight)
+          list.scrollTop += top + selected.offsetHeight - list.clientHeight
+      }
+    }
+  }
+  return bar
+}

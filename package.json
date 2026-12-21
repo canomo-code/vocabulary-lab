@@ -1,0 +1,16 @@
+{
+  "name": "vocabulary-lab",
+  "private": true,
+  "scripts": {
+    "build": "tsc --noEmit && node scripts/build.cjs",
+    "test": "node scripts/unit.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "obsidian": "1.14.4",
+    "playwright-core": "1.56.1",
+    "prettier": "3.6.2",
+    "typescript": "5.9.3"
+  },
+  "author": "Canomo"
+}

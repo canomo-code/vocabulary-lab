@@ -1,0 +1,32 @@
+name: Publish Obsidian plugin
+on:
+  push:
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the packaged plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(jq -r .version manifest.json)" = "$GITHUB_REF_NAME"
+          cd downloads
+          sha256sum -c SHA256SUMS.txt
+          unzip -q "vocabulary-lab-$GITHUB_REF_NAME.zip"
+          diff -w ../manifest.json vocabulary-lab/manifest.json
+          diff -w ../styles.css vocabulary-lab/styles.css
+          test -s vocabulary-lab/main.js
+      - name: Publish the ZIP and Obsidian plugin files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Vocabulary Lab $GITHUB_REF_NAME" --notes-file RELEASE.md \
+            "downloads/vocabulary-lab-$GITHUB_REF_NAME.zip" downloads/SHA256SUMS.txt \
+            downloads/vocabulary-lab/{main.js,manifest.json,styles.css}

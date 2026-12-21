@@ -1,0 +1,15 @@
+{
+  "format": "vocabulary-lab-style",
+  "version": 1,
+  "color": "#368679",
+  "font": "serif",
+  "size": 17,
+  "space": 1.7,
+  "overrides": {
+    "head-size": 32,
+    "head-color": "#368679",
+    "definition-size": 18,
+    "example-size": 19,
+    "line": "#74998D"
+  }
+}

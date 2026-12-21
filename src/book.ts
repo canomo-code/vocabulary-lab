@@ -1,0 +1,666 @@
+import { layoutFields, senseHosts } from './field-layout'
+import { bookSearch, searchRows } from './book-search'
+import { MarkdownView, Notice, TFile, TFolder } from 'obsidian'
+import type Lab from './main'
+import { valid } from './core'
+import { entryHeader, localDateText, type Entry } from './store'
+
+type Segment = { start: number; end: number; height: number; estimated?: boolean }
+type Page = {
+  files?: TFile[]
+  chunks: Segment[]
+  window?: IntersectionObserver
+  path: string
+  root: HTMLElement
+  observer?: IntersectionObserver
+  count: number
+}
+export class Book {
+  pages = new Map<MarkdownView, Page>()
+  positions = new Map<string, { top: number; folder: string; chunks: Segment[] }>()
+  dates = new WeakMap<TFile, number>()
+  parsed = new WeakMap<TFile, Entry>()
+  fields = new WeakMap<TFile, ReturnType<typeof searchRows>>()
+  timer = 0
+  constructor(private l: Lab) {
+    const { workspace: w, vault: v } = l.app
+    const schedule = () => {
+      clearTimeout(this.timer)
+      this.timer = window.setTimeout(() => this.sync(), 50)
+    }
+    l.registerEvent(
+      w.on('file-open', (file) => {
+        schedule()
+        if (file?.name === '00_Vocabulary.md')
+          window.requestAnimationFrame(() => {
+            if (l.enabled) this.sync()
+          })
+      }),
+    )
+    l.registerEvent(w.on('layout-change', schedule))
+    l.registerEvent(w.on('active-leaf-change', schedule))
+    const changed = (f: { path: string }, old = '') => {
+      if (f instanceof TFile) {
+        this.dates.delete(f)
+        this.parsed.delete(f)
+        this.fields.delete(f)
+      }
+      if (l.appearance.managed(f.path) || l.appearance.managed(old)) this.refresh()
+      else schedule()
+    }
+    l.registerEvent(v.on('create', (f) => changed(f)))
+    l.registerEvent(v.on('delete', (f) => changed(f)))
+    l.registerEvent(v.on('rename', changed))
+    l.registerEvent(
+      v.on('modify', (f) => {
+        if (l.appearance.managed(f.path)) changed(f)
+        else if (f instanceof TFile) {
+          this.dates.delete(f)
+          this.parsed.delete(f)
+          this.fields.delete(f)
+        }
+      }),
+    )
+    l.register(() => {
+      clearTimeout(this.timer)
+      for (const view of this.pages.keys()) this.close(view)
+    })
+    l.addRibbonIcon('book-open', '打开词汇书', () => void this.open())
+    l.addCommand({
+      id: 'open-book',
+      name: '打开词汇书',
+      callback: () => void this.open(),
+    })
+    l.addCommand({
+      id: 'write-book-index',
+      name: '更新词汇书 Markdown 目录',
+      checkCallback: (checking) => {
+        const view = l.current()
+        const page = view && this.pages.get(view)
+        if (
+          !page?.files?.length ||
+          !view?.file ||
+          view.getMode() !== 'preview' ||
+          page.path !== view.file.path
+        )
+          return false
+        if (!checking) void this.writeIndex(view, page)
+        return true
+      },
+    })
+    w.onLayoutReady(() => {
+      if (l.enabled) schedule()
+    })
+  }
+  private bookPaths() {
+    const { cfg, dir } = this.l
+    if (!valid(cfg, dir)) return []
+    const folders = cfg.bookFolder ? [cfg.bookFolder] : cfg.sources
+    return folders
+      .filter(
+        (p) =>
+          typeof p === 'string' &&
+          !p.split('/').some((x) => !x || x.startsWith('.') || x.includes('\\')) &&
+          dir(p),
+      )
+      .map((p) => p + '/00_Vocabulary.md')
+  }
+  destination() {
+    const { app } = this.l
+    const paths = this.bookPaths()
+    if (!paths.length) return
+    const file = paths.map((p) => app.vault.getFileByPath(p)).find(Boolean)
+    return { file, path: file?.path ?? paths[0] }
+  }
+  private opening = false
+  async open() {
+    if (this.opening) return false
+    const dest = this.destination()
+    if (!dest) {
+      new Notice('请在 Vocabulary Lab 设置中检查文稿、词条和词汇书目录')
+      return false
+    }
+    this.opening = true
+    try {
+      const { vault, workspace } = this.l.app
+      const file = dest.file ?? (await vault.create(dest.path, '# 词汇书\n'))
+      if (!this.l.enabled || this.destination()?.path !== file.path) return false
+      await workspace.getLeaf().openFile(file, { state: { mode: 'preview' } })
+      if (this.l.enabled) this.sync()
+      return true
+    } catch {
+      new Notice('无法打开词汇书，请检查目录权限和同名文件：' + dest.path)
+      return false
+    } finally {
+      this.opening = false
+    }
+  }
+  private async writeIndex(view: MarkdownView, page: Page) {
+    const file = view.file,
+      files = page.files,
+      l = this.l
+    if (!file || !files?.length) return
+    const begin = '<!-- vl-index -->',
+      end = '<!-- /vl-index -->'
+    try {
+      if (
+        l.app.workspace
+          .getLeavesOfType('markdown')
+          .some(
+            (leaf) =>
+              leaf.view instanceof MarkdownView &&
+              leaf.view.file === file &&
+              leaf.view.getMode() === 'source',
+          )
+      )
+        throw Error('请先保存并关闭目录的编辑窗口')
+      const links = files.map((f) => {
+        if (!l.appearance.managed(f.path) || /[#^|\[\]\r\n]/.test(f.path))
+          throw Error('词条目录已变化或路径无效')
+        return '- [[' + f.path.slice(0, -3) + '|' + f.basename.slice(4) + ']]'
+      })
+      await l.app.vault.process(file, (text) => {
+        if (
+          !l.enabled ||
+          this.pages.get(view) !== page ||
+          view.file !== file ||
+          page.path !== file.path ||
+          !this.bookPaths().includes(file.path)
+        )
+          throw Error('词汇书已切换')
+        const eol = text.includes('\r\n') ? '\r\n' : '\n'
+        const chunk = [begin, ...links, end].join(eol)
+        if (!text.includes(begin) && !text.includes(end))
+          return text + (text ? eol + eol : '') + chunk + eol
+        const parts = text.split(begin),
+          rest = parts[1]?.split(end)
+        if (
+          parts.length !== 2 ||
+          rest?.length !== 2 ||
+          parts[0].includes(end) ||
+          !rest[0].split(/\r?\n/).every((line) => !line.trim() || /^- \[\[[^\[\]]+\]\]$/.test(line))
+        )
+          throw Error('目录标记内存在手写内容，已停止更新')
+        return parts[0] + chunk + rest[1]
+      })
+      new Notice('已更新 ' + links.length + ' 个词条链接', 1400)
+    } catch (e) {
+      new Notice(e instanceof Error ? e.message : '目录更新失败')
+    }
+  }
+  close(v: MarkdownView) {
+    const page = this.pages.get(v)
+    if (!page) return
+    page.window?.disconnect()
+    if (page.chunks.length) {
+      for (const box of page.root.querySelectorAll<HTMLElement>('[data-segment]')) {
+        if (!box.childElementCount) continue
+        const h = box.getBoundingClientRect().height
+        if (h) page.chunks[Number(box.dataset.segment)].height = h
+      }
+      this.positions.set(page.path, {
+        top: page.root.scrollTop,
+        chunks: page.chunks,
+        folder: page.root.dataset.folder!,
+      })
+    }
+    page.observer?.disconnect()
+    page.root.remove()
+    v.contentEl.removeClass('vl-reading-book')
+    this.pages.delete(v)
+  }
+  refresh() {
+    for (const v of this.pages.keys()) this.close(v)
+    clearTimeout(this.timer)
+    this.timer = window.setTimeout(() => this.sync(), 90)
+  }
+  restyle() {
+    for (const { root } of this.pages.values())
+      for (const el of root.querySelectorAll<HTMLElement>('article')) {
+        el.toggleClass('vl-entry', this.l.appearance.look.style !== 'plain')
+        this.l.appearance.apply(el)
+      }
+  }
+  sync() {
+    const l = this.l
+    const live = new Set<MarkdownView>()
+    for (const leaf of l.app.workspace.getLeavesOfType('markdown')) {
+      const v = leaf.view
+      if (
+        !(v instanceof MarkdownView) ||
+        !v.file ||
+        !valid(l.cfg, l.dir) ||
+        !this.bookPaths().includes(v.file.path)
+      )
+        continue
+      const path = v.file.path
+      live.add(v)
+      if (this.pages.get(v)?.path !== path) {
+        this.close(v)
+        const root = v.contentEl.createDiv('vl-book')
+        root.dataset.folder = l.cfg.folder
+        const page: Page = { path, root, count: 0, chunks: [] }
+        this.pages.set(v, page)
+        if (v.getMode() !== 'preview') {
+          const state = leaf.getViewState()
+          void leaf.setViewState({ ...state, state: { ...state.state, mode: 'preview' } })
+        }
+        // A fully cached load can restore scrollTop synchronously. Show the
+        // scroll container before measuring it, even on that fast path.
+        v.contentEl.toggleClass('vl-reading-book', v.getMode() === 'preview')
+        void this.load(v, page)
+        continue
+      }
+      v.contentEl.toggleClass('vl-reading-book', v.getMode() === 'preview')
+    }
+    for (const view of this.pages.keys()) if (!live.has(view)) this.close(view)
+  }
+  async load(v: MarkdownView, page: Page) {
+    const { l } = this,
+      { root, path } = page
+    const current = () => this.pages.get(v) === page && v.file?.path === path && l.enabled
+    const folder = l.app.vault.getAbstractFileByPath(l.cfg.folder)
+    if (!(folder instanceof TFolder)) return
+    const wrap = root.createDiv('vl-pages')
+    const toolbar = wrap.createDiv('vl-book-tools')
+    const head = toolbar.createDiv('vl-book-head')
+    head.createEl('h1', { text: '词汇书' })
+    const total = head.createSpan({ cls: 'vl-book-total' })
+    // Only reveal on a short reverse scroll. Layout compensation and search
+    // jumps update the reference position without changing the reading direction.
+    let reference = 0
+    let visible = true
+    const reveal = (show: boolean) => {
+      if (visible === show) return
+      visible = show
+      toolbar.toggleClass('is-retracted', !show)
+    }
+    const rememberPosition = () => {
+      reference = Math.max(0, root.scrollTop)
+    }
+    const progress = head.createSpan({ text: '正在整理词条…' })
+    const entries = wrap.createDiv()
+    const more = wrap.createEl('button', { cls: 'vl-more', text: '加载更多' })
+    more.disabled = true
+    more.hidden = true
+    const files = folder.children.filter(
+      (f): f is TFile => f instanceof TFile && l.appearance.managed(f.path),
+    )
+    // Only first-save timestamps participate in ordering. Limit concurrent cold reads.
+    type Stamp = [number, number, number]
+    const missing = files.filter((f) => !this.dates.has(f))
+    let dirty = false
+    if (missing.length) {
+      const saved = new Map<string, Stamp>()
+      const cache: unknown = l.app.loadLocalStorage('vl-book-times')
+      if (Array.isArray(cache))
+        for (const row of cache) {
+          if (
+            Array.isArray(row) &&
+            typeof row[0] === 'string' &&
+            Array.isArray(row[1]) &&
+            row[1].length === 3 &&
+            row[1].every(Number.isFinite)
+          )
+            saved.set(row[0], row[1] as Stamp)
+        }
+      const pending = missing.filter((f) => {
+        const memo = saved.get(f.path)
+        if (
+          !memo ||
+          memo[0] !== f.stat.mtime ||
+          memo[1] !== f.stat.size ||
+          !Number.isFinite(memo[2])
+        )
+          return true
+        this.dates.set(f, memo[2])
+        return false
+      })
+      dirty = pending.length > 0 || saved.size !== files.length
+      let next = 0,
+        completed = files.length - pending.length,
+        last = performance.now()
+      const scan = async () => {
+        while (current() && next < pending.length) {
+          const f = pending[next++]
+          if (!l.appearance.managed(f.path)) continue
+          const body = await l.app.vault.cachedRead(f).catch(() => '')
+          if (!current()) return
+          const header = entryHeader(body)
+          if (header) this.dates.set(f, header.collectedAt)
+          completed++
+          if (completed % 16 === 0 && performance.now() - last > 60) {
+            progress.setText('整理词条 ' + completed + ' / ' + files.length)
+            last = performance.now()
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(16, pending.length) }, scan))
+      if (!current()) return
+    }
+    const sorted = files
+      .filter((f) => Number.isFinite(this.dates.get(f)))
+      .sort((a, b) => this.dates.get(a)! - this.dates.get(b)! || a.path.localeCompare(b.path))
+    if (dirty)
+      try {
+        l.app.saveLocalStorage(
+          'vl-book-times',
+          sorted.map((f) => [f.path, [f.stat.mtime, f.stat.size, this.dates.get(f)]]),
+        )
+      } catch {
+        /* A full cache must not prevent reading. */
+      }
+    page.files = sorted
+    total.setText('已收录 ' + sorted.length + ' 词')
+    if (!sorted.length)
+      entries.createEl('p', {
+        cls: 'vl-empty',
+        text: '还没有可展示的词条。在文稿中选词并确认收录后，词条会出现在这里。',
+      })
+    let busy = false
+    const failed = new Set<number>()
+    const large = sorted.length > 36
+    // Share concurrent reads without retaining search-only entries in the display cache.
+    const reading = new WeakMap<TFile, Promise<Entry | null>>()
+    const loadEntry = (file: TFile) => {
+      const pending = reading.get(file)
+      if (pending) return pending
+      const job = l.flow.store
+        .read(file.path, true)
+        .catch(() => null)
+        .finally(() => reading.delete(file))
+      reading.set(file, job)
+      return job
+    }
+    const read = async (i: number) => {
+      const file = sorted[i]
+      if (!current() || !file || !l.appearance.managed(file.path)) return null
+      const existing = this.parsed.get(file)
+      if (existing) return existing
+      const entry = await loadEntry(file)
+      if (entry && current()) this.parsed.set(file, entry)
+      return entry
+    }
+    let sparse = false
+    const status = () => {
+      const loaded = !sparse && page.count < sorted.length ? '已加载 ' + page.count : ''
+      const message = [loaded, failed.size ? failed.size + ' 条格式异常' : '']
+        .filter(Boolean)
+        .join(' · ')
+      if (progress.textContent !== message) progress.setText(message)
+      const hide = page.count >= sorted.length
+      if (more.hidden !== hide) more.hidden = hide
+    }
+    status()
+    const mounted = new WeakMap<HTMLElement, object>()
+    const inflight = new WeakMap<HTMLElement, Promise<void>>()
+    const mount = (box: HTMLElement, seg: Segment) => {
+      const existing = inflight.get(box)
+      if (existing) return existing
+      const work = render(box, seg).finally(() => inflight.delete(box))
+      inflight.set(box, work)
+      return work
+    }
+    const render = async (box: HTMLElement, seg: Segment) => {
+      if (mounted.has(box) || !current()) return
+      const token = {}
+      mounted.set(box, token)
+      const rows = await Promise.all(
+        Array.from({ length: seg.end - seg.start }, (_, j) => read(seg.start + j)),
+      )
+      if (!current() || mounted.get(box) !== token) return
+      const frag = box.ownerDocument.createElement('div')
+      rows.forEach((entry, j) => {
+        const index = seg.start + j
+        if (entry) {
+          failed.delete(index)
+          this.article(frag, entry, path, index)
+          ;(frag.lastElementChild as HTMLElement).dataset.wordIndex = String(index)
+        } else failed.add(index)
+      })
+      const oldHeight = seg.height
+      const above =
+        oldHeight &&
+        box.getBoundingClientRect().bottom <=
+          root.getBoundingClientRect().top + toolbar.offsetHeight + 4
+      box.replaceChildren(...Array.from(frag.children))
+      box.style.height = ''
+      seg.estimated = false
+      if (above) {
+        root.scrollTop += box.getBoundingClientRect().height - oldHeight
+        rememberPosition()
+      }
+      status()
+    }
+    // Keep measured space in the scroll track, but release off-screen article trees.
+    page.window = new IntersectionObserver(
+      (items) => {
+        if (!current() || !root.clientHeight) return
+        for (const item of items) {
+          const box = item.target as HTMLElement,
+            seg = page.chunks[Number(box.dataset.segment)]
+          if (item.isIntersecting) void mount(box, seg)
+          else if (box.childElementCount && item.boundingClientRect.height) {
+            seg.height = item.boundingClientRect.height
+            box.style.height = seg.height + 'px'
+            mounted.delete(box)
+            box.empty()
+          }
+        }
+      },
+      { root, rootMargin: '1800px 0px' },
+    )
+    const add = (seg: Segment) => {
+      const box = entries.createDiv()
+      box.dataset.segment = String(page.chunks.length)
+      page.chunks.push(seg)
+      page.count = seg.end
+      if (seg.estimated) sparse = true
+      if (seg.height) box.style.height = seg.height + 'px'
+      if (large) page.window!.observe(box)
+      return box
+    }
+    const batch = async () => {
+      if (busy || !current() || page.count >= sorted.length) return
+      busy = true
+      more.disabled = true
+      page.observer?.unobserve(more)
+      const seg = {
+        start: page.count,
+        end: Math.min(page.count + (large && page.count ? 10 : 3), sorted.length),
+        height: 0,
+      }
+      await mount(add(seg), seg)
+      if (!current()) return
+      more.disabled = false
+      busy = false
+      if (!more.hidden) page.observer?.observe(more)
+    }
+    more.onclick = () => void batch()
+    let request = 0
+    const bar = bookSearch(
+      wrap,
+      sorted,
+      current,
+      async (file) => {
+        if (!current() || !l.appearance.managed(file.path)) return null
+        const memo = this.fields.get(file)
+        if (memo) return memo
+        const entry = this.parsed.get(file) ?? (await loadEntry(file))
+        if (!entry || !current()) return null
+        const fields = searchRows(entry)
+        this.fields.set(file, fields)
+        return fields
+      },
+      async (index, target) => {
+        const ticket = ++request
+        const live = () => current() && ticket === request
+        if (!live()) return
+        // Skip unloaded ranges with cheap, measured-on-demand spacers.
+        while (busy && live())
+          await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+        if (!live()) return
+        page.observer?.unobserve(more)
+        const estimate = Math.max(240, entries.clientHeight / Math.max(1, page.count)) || 400
+        while (page.count <= index) {
+          const start = page.count,
+            end = Math.min(sorted.length, start + (large ? 10 : 3))
+          const seg = { start, end, height: large ? (end - start) * estimate : 0, estimated: large }
+          const box = add(seg)
+          if (!large) await mount(box, seg)
+          if (!live()) return
+        }
+        const at = page.chunks.findIndex((seg) => seg.start <= index && seg.end > index)
+        const box = entries.children[at] as HTMLElement
+        await mount(box, page.chunks[at])
+        if (!live()) return
+        status()
+        const article = box.querySelector<HTMLElement>('[data-word-index="' + index + '"]')
+        const hit = target
+          ? article?.querySelector<HTMLElement>(
+              '[data-vl-target="' + target + '"],[data-vl-aliases~="' + target + '"]',
+            )
+          : article
+        if (hit) {
+          const context = target
+            ? Math.min(
+                root.clientHeight * 0.32,
+                Math.max(0, hit.getBoundingClientRect().top - article!.getBoundingClientRect().top),
+              )
+            : 0
+          reveal(true)
+          const top = toolbar.offsetHeight + 2 + context
+          root.scrollTop += hit.getBoundingClientRect().top - root.getBoundingClientRect().top - top
+          rememberPosition()
+          entries.querySelector('.vl-found')?.removeClass('vl-found')
+          hit.addClass('vl-found')
+          window.setTimeout(() => hit.removeClass('vl-found'), 1800)
+        } else new Notice('该词条格式异常，无法定位')
+        if (!more.hidden) page.observer?.observe(more)
+      },
+    )
+    toolbar.append(bar)
+    const search = bar.querySelector<HTMLInputElement>('input')!
+    const results = bar.querySelector<HTMLElement>('.vl-matches')!
+    bar.addEventListener('focusin', () => reveal(true))
+    root.addEventListener(
+      'scroll',
+      () => {
+        const top = Math.max(0, root.scrollTop)
+        if (top <= 1 || search.value || !results.hidden || bar.matches(':focus-within'))
+          reveal(true)
+        else if (Math.abs(top - reference) < 6) return
+        else if (top < reference) reveal(true)
+        else if (visible && top >= toolbar.offsetHeight) reveal(false)
+        reference = top
+      },
+      { passive: true },
+    )
+    const pos = this.positions.get(path)
+    if (
+      large &&
+      pos?.folder === folder.path &&
+      pos.chunks.every((c) => c.height > 0 && c.end <= sorted.length)
+    ) {
+      for (const seg of pos.chunks) add({ ...seg })
+      status()
+      root.scrollTop = pos.top
+      more.disabled = false
+    } else {
+      await batch()
+      if (!current()) return
+      if (!large && pos?.folder === folder.path) {
+        const end = pos.chunks[pos.chunks.length - 1]?.end || 0
+        while (current() && page.count < Math.min(end, sorted.length)) await batch()
+      }
+      if (!current()) return
+      root.scrollTop = pos?.folder === folder.path ? pos.top : 0
+      status()
+    }
+    rememberPosition()
+    page.observer = new IntersectionObserver(
+      ([item]) => {
+        if (item.isIntersecting && !busy && !more.hidden) void batch()
+      },
+      { root, rootMargin: large ? '0px 0px 900px' : '0px 0px 180px' },
+    )
+    if (!more.hidden) page.observer.observe(more)
+  }
+  article(parent: HTMLElement, e: Entry, host: string, index: number) {
+    const { l } = this
+    const el = parent.createEl('article', {
+      cls: l.appearance.look.style === 'plain' ? '' : 'vl-entry',
+    })
+    l.appearance.apply(el)
+    const meta = el.createDiv('vl-collected')
+    meta.createSpan({ text: '第 ' + (index + 1) + ' 词' })
+    meta.createEl('time', {
+      text: '首次收录 ' + localDateText(e.collectedAt),
+      attr: { datetime: new Date(e.collectedAt).toISOString() },
+    })
+    const h = el.createDiv('el-h1').createEl('h1')
+    h.createEl('a', { text: e.lemma, href: '#' }).onclick = (ev) => {
+      ev.preventDefault()
+      if (l.appearance.managed(e.path)) void l.app.workspace.openLinkText(e.path, host, false)
+    }
+    l.flow.editButton(h, e)
+    const field = (key: string, label: string, value: string) => {
+      const line = el.createDiv()
+      line.dataset.vl = key
+      const p = line.createEl('p')
+      if (label) p.createEl('strong', { text: label })
+      p.appendText(' ' + value)
+      return p
+    }
+    const hosts = e.senses.some((s) => s.extra && Object.keys(s.extra).length)
+      ? new Map<string, ReturnType<typeof senseHosts>>()
+      : null
+    const bySense = new Map<string, Entry['contexts']>()
+    for (const context of e.contexts) {
+      const group = bySense.get(context.senseId)
+      if (group) group.push(context)
+      else bySense.set(context.senseId, [context])
+    }
+    for (const s of e.senses) {
+      el.createDiv('el-h2').createEl('h2', { text: s.zh || '待补充' }).dataset.vlTarget =
+        'zh-' + s.id
+      const pos = field('pos', '词性', s.pos)
+      const en = field('en', 'English Definition', s.en)
+      en.dataset.vlTarget = 'en-' + s.id
+      let last = en.parentElement!
+      for (const c of bySense.get(s.id) ?? []) {
+        field('word', '原词', c.word)
+        const example = el.createDiv()
+        example.dataset.vl = 'example'
+        example.dataset.vlTarget = 'example-' + c.id
+        const p = example.createEl('blockquote').createEl('p')
+        const mark = (i: number) => {
+          if (i < 0 || !c.word) return p.setText(c.sentence)
+          p.setText(c.sentence.slice(0, i))
+          p.createEl('mark', { cls: 'vl-hit', text: c.word })
+          p.appendText(c.sentence.slice(i + c.word.length))
+        }
+        const i = c.sentence.indexOf(c.word)
+        if (i === c.sentence.lastIndexOf(c.word)) mark(i)
+        else {
+          p.setText(c.sentence)
+          void l.appearance.occurrence(c, c.sentence).then(mark)
+        }
+        field('context', '文中意思', c.meaning).dataset.vlTarget = 'meaning-' + c.id
+        const src = field('source', '', '')
+        const file = c.path.slice(0, -3)
+        src.parentElement!.dataset.vlSource = file.split('/').pop()
+        const a = src.createEl('a', { text: '返回原文', href: '#', attr: { title: c.path } })
+        a.dataset.ctx = c.id
+        a.onclick = (ev) => {
+          ev.preventDefault()
+          void l.flow.back(e.path, file, c.block, c.id, host)
+        }
+        src.appendText(' ' + c.stamp)
+        last = src.parentElement!
+      }
+      hosts?.set(s.id, senseHosts(pos, en, last))
+    }
+    if (hosts) layoutFields(e.senses, h, hosts)
+  }
+}
