@@ -1,5 +1,5 @@
 export const validLabel = (name: string) =>
-  /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ()（）·_\-]{0,31}$/u.test(name) &&
+  /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ()（）·_-]{0,31}$/u.test(name) &&
   ![
     '词性',
     '英文释义',
@@ -55,19 +55,22 @@ export function filename(word: string, files: string[]) {
   const stem = word.trim().normalize('NFC').replace(/\s+/g, ' ')
   if (
     !stem ||
-    /[\\/:*?"<>|#^[\]\x00-\x1f]|[. ]$/.test(stem) ||
+    /[\\/:*?"<>|#^[\]]|[. ]$/.test(stem) ||
+    Array.from(stem).some((c) => c.charCodeAt(0) < 32) ||
     /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(stem) ||
     stem.length > 96
   )
     return '非法名称'
   const name = 'VOC-' + stem + '.md'
-  return files.some((f) => f.normalize('NFC').toLowerCase() === name.toLowerCase()) ? '同名冲突' : name
+  return files.some((f) => f.normalize('NFC').toLowerCase() === name.toLowerCase())
+    ? '同名冲突'
+    : name
 }
 export function projection(line: string) {
   const original = line
   line = line
     .replace(/ +\^[A-Za-z0-9-]+$/, '')
-    .replace(/\[\[[^\[\]|]+#\^ctx-[a-z0-9-]+\|[^\[\]|]+\]\]/gi, (m) => ' '.repeat(m.length))
+    .replace(/\[\[[^[\]|]+#\^ctx-[a-z0-9-]+\|[^[\]|]+\]\]/gi, (m) => ' '.repeat(m.length))
   if (/^\s*(?:[>|#]|[-*+] |\d+\. | {4})|[|[\]<>~\\]|!\(|\*\*\*|__|&\w+;/.test(line)) return
   const map: number[] = []
   let visible = ''
@@ -139,7 +142,7 @@ export function locate(src: string, row: number, column: number, raw: string, re
     b++
   const breaks = [0]
   for (const x of m.visible.matchAll(/[.!?]+[”"')]*\s+/g)) {
-    const end = x.index! + x[0].length
+    const end = x.index + x[0].length
     if (!/\b(?:Dr|Mr|Mrs|Ms|Prof|e\.g|i\.e)\.\s+$/i.test(m.visible.slice(0, end))) breaks.push(end)
   }
   const off = m.map.indexOf(col),

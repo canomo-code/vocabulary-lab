@@ -22,7 +22,8 @@ export class Appearance {
   private cached = new Map<string, Promise<Entry | null>>()
   private timer = 0
   constructor(private l: Lab) {
-    this.look = { ...defaults, ...l.app.loadLocalStorage('vl-appearance') }
+    const saved: unknown = l.app.loadLocalStorage('vl-appearance')
+    this.look = { ...defaults, ...(saved && typeof saved === 'object' ? saved : {}) }
     this.look.style = resolveStyle(this.look.style)
     const w = l.app.workspace
     const scan = () => this.schedule()
@@ -37,7 +38,7 @@ export class Appearance {
       if (this.managed(ctx.sourcePath)) scan()
     })
     l.register(() => {
-      clearTimeout(this.timer)
+      window.clearTimeout(this.timer)
       for (const reset of this.clean.values()) reset()
       this.clean.clear()
     })
@@ -53,7 +54,7 @@ export class Appearance {
     )
   }
   schedule() {
-    clearTimeout(this.timer)
+    window.clearTimeout(this.timer)
     this.timer = window.setTimeout(() => void this.draw(), 60)
   }
   apply(el: HTMLElement) {
@@ -86,7 +87,7 @@ export class Appearance {
     if (src.split(needle).length !== 2) return -1
     const line = src.split(/\r?\n/).find((s) => s.includes(needle)) || ''
     const visible = line
-      .replace(/\[\[[^\]|]+\|([^\]]+)\]\]/g, (link, value) =>
+      .replace(/\[\[[^\]|]+\|([^\]]+)\]\]/g, (link, value: string) =>
         link.includes(needle) ? '\u0001' + value : value,
       )
       .replace(/\*\*|\x60/g, '')
@@ -223,7 +224,7 @@ export class Appearance {
               const r = target.ownerDocument.createRange()
               r.setStart(target.firstChild, start)
               r.setEnd(target.firstChild, start + form.length)
-              const mark = target.ownerDocument.createElement('mark')
+              const mark = createEl('mark')
               mark.className = 'vl-hit'
               r.surroundContents(mark)
             }
@@ -385,7 +386,6 @@ export class Appearance {
       t
         .setLimits(14, 24, 1)
         .setValue(o.size)
-        .setDynamicTooltip()
         .onChange((v) => {
           o.size = v
           change()
@@ -395,7 +395,6 @@ export class Appearance {
       t
         .setLimits(1.3, 2.2, 0.05)
         .setValue(o.space)
-        .setDynamicTooltip()
         .onChange((v) => {
           o.space = v
           change()

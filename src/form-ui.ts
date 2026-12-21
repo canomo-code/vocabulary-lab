@@ -104,8 +104,8 @@ export function bindForm({
   const fit = (area: HTMLTextAreaElement) => {
     if (!area.clientWidth) return
     const top = scroll.scrollTop
-    area.style.height = 'auto'
-    area.style.height = area.scrollHeight + area.offsetHeight - area.clientHeight + 'px'
+    area.style.removeProperty('height')
+    area.setCssStyles({ height: area.scrollHeight + area.offsetHeight - area.clientHeight + 'px' })
     scroll.scrollTop = top
   }
   const widths = new WeakMap<Element, number>()
@@ -113,7 +113,7 @@ export function bindForm({
     ? null
     : new ResizeObserver((entries) => {
         for (const { target } of entries)
-          if (target instanceof HTMLTextAreaElement && widths.get(target) !== target.clientWidth) {
+          if (target.instanceOf(HTMLTextAreaElement) && widths.get(target) !== target.clientWidth) {
             widths.set(target, target.clientWidth)
             fit(target)
           }
@@ -191,7 +191,7 @@ export function bindForm({
           ? result[key as 'meaning' | 'pos' | 'zh' | 'en' | 'lemma']
           : ''
       if (typeof value === 'string' && value && input.value.trim() !== value)
-        updates.push({ input, value, label: input.parentElement!.firstElementChild!.textContent! })
+        updates.push({ input, value, label: input.parentElement!.firstElementChild!.textContent })
     }
     onResult?.(result)
     if (!updates.length) {

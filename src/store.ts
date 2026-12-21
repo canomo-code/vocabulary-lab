@@ -82,7 +82,7 @@ function plan(src: string, j: Job, target: string) {
     shifted,
   )
   const offsets = [0]
-  for (const br of src.matchAll(/\r?\n/g)) offsets.push(br.index! + br[0].length)
+  for (const br of src.matchAll(/\r?\n/g)) offsets.push(br.index + br[0].length)
   const append = offsets[end] + rows[end].trimEnd().length
   const withBlock = oldBlock ? src : src.slice(0, append) + ' ^' + block + src.slice(append)
   const pos = offsets[row] + i

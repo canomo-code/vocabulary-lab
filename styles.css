@@ -125,12 +125,18 @@ button.vl-back {
   text-align: left;
 }
 /* Capture and preferences */
-.vl-settings h3 {
+.modal-content textarea.vl-style-json {
+  width: 100%;
+}
+.vl-settings .vl-book-location {
+  overflow-wrap: anywhere;
+}
+.vl-settings > .setting-item-heading {
   font-size: var(--font-ui-medium);
   margin: 20px 0 6px;
   color: var(--text-normal);
 }
-.vl-settings h3:first-child {
+.vl-settings > .setting-item-heading:first-child {
   margin-top: 0;
 }
 .vl-settings .setting-item,
@@ -651,7 +657,7 @@ button.vl-back {
 .is-mobile .vl-book {
   scroll-padding: 100px 0;
 }
-.vl-settings h3 {
+.vl-settings > .setting-item-heading {
   padding-inline: 0 !important;
   margin-inline: 0 !important;
 }
@@ -1017,7 +1023,7 @@ button.vl-back {
 .is-mobile .vl-settings :is(.setting-item, .vl-range) {
   padding-block: 6px !important;
 }
-.is-mobile .vl-settings h3 {
+.is-mobile .vl-settings > .setting-item-heading {
   margin-block: 14px 3px;
 }
 .is-mobile
@@ -2243,6 +2249,8 @@ body.is-mobile:has(.workspace-drawer-backdrop) :is(.vl-card, .vl-word-actions) {
   background: var(--background-primary);
   box-shadow: var(--shadow-s);
 }
+.vl-word-actions.vl-outside-view { display: none; }
+.vl-word-actions.vl-desktop-corner { right: 20px; bottom: 84px; }
 .vl-word-actions button {
   width: auto;
   height: 36px;

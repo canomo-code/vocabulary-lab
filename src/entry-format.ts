@@ -52,10 +52,10 @@ export function requireOk(ok: unknown, message: string): asserts ok {
 }
 export const single = (s: string) => s.replace(/[\r\n\t]+/g, ' ').trim()
 const safe = (s: string) =>
-  single(s).replace(/[<>\[\]]/g, (x) => ({ '<': '＜', '>': '＞', '[': '［', ']': '］' })[x]!)
+  single(s).replace(/[<>[\]]/g, (x) => ({ '<': '＜', '>': '＞', '[': '［', ']': '］' })[x]!)
 export const fold = (s: string) => s.normalize('NFC').toLowerCase()
 export const legal = (p: string) =>
-  !!p && !/[\\#^|\[\]\r\n<>]/.test(p) && p.split('/').every((s) => s && s !== '.' && s !== '..')
+  !!p && !/[\\#^|[\]\r\n<>]/.test(p) && p.split('/').every((s) => s && s !== '.' && s !== '..')
 export const damaged = '词条格式或标识有变化，已停止自动编辑'
 export const conflict = '同名文件不是受管词条，请更换原形或保存目录'
 const ctxPattern = () =>
@@ -138,7 +138,7 @@ export function parse(body: string, path: string): Entry {
   for (const m of body.matchAll(
     /^<!-- voc-sense ([a-z0-9]+) -->[ \t]*\r?\n([\s\S]*?)^<!-- \/voc-sense \1 -->/gm,
   )) {
-    const [_, id, section] = m
+    const [, id, section] = m
     requireOk(!senseIds.has(id) && section.includes('<!-- voc-context '), damaged)
     senseIds.add(id)
     const intro = section.slice(0, section.indexOf('<!-- voc-context '))
@@ -277,7 +277,7 @@ export function changeEntry(body: string, entry: Entry | null, j: Job, block: st
 
 // Patch only fields edited on the card. Keep comments, block IDs and unrelated Markdown verbatim.
 export function editFields(body: string, before: Entry, draft: Entry) {
-  const expected: Entry = JSON.parse(JSON.stringify(before))
+  const expected = structuredClone(before)
   for (const [i, old] of before.senses.entries()) {
     const s = draft.senses[i],
       target = expected.senses[i]
@@ -295,7 +295,7 @@ export function editFields(body: string, before: Entry, draft: Entry) {
         requireOk(value !== '待补充', '中文释义留空即可表示待补充')
         const legacy = /^\*\*中文释义\*\*/m.test(intro)
         if (legacy) fields.set('中文释义', value)
-        intro = intro.replace(/^##[ \t]+(.+)$/m, (line, title) =>
+        intro = intro.replace(/^##[ \t]+(.+)$/m, (line, title: string) =>
           legacy && title.trim() !== (old.zh || '待补充') ? line : '## ' + (value || '待补充'),
         )
       } else fields.set(key === 'pos' ? '词性' : 'English Definition', value)
@@ -308,7 +308,7 @@ export function editFields(body: string, before: Entry, draft: Entry) {
       target.extra![name] = value
       fields.set(name, value)
     }
-    intro = intro.replace(/^\*\*([^*\r\n]+)\*\*[ \t]*.*$/gm, (line, label) => {
+    intro = intro.replace(/^\*\*([^*\r\n]+)\*\*[ \t]*.*$/gm, (line, label: string) => {
       const name = label.trim()
       if (!fields.has(name)) return line
       const value = fields.get(name)
@@ -320,7 +320,7 @@ export function editFields(body: string, before: Entry, draft: Entry) {
     body = body.slice(0, start) + intro + body.slice(end)
   }
   const byId = new Map(before.contexts.map((c, i) => [c.id, i]))
-  body = body.replace(ctxPattern(), (block, id) => {
+  body = body.replace(ctxPattern(), (block, id: string) => {
     const i = byId.get(id)!
     const old = before.contexts[i],
       c = draft.contexts[i],

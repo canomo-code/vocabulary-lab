@@ -3,9 +3,13 @@ import type { Flow } from './flow'
 import type { Entry } from './store'
 import { bindForm } from './form-ui'
 
-const btn = (host: HTMLElement, text: string, handler: () => void, cls = '') => {
+const btn = (host: HTMLElement, text: string, handler: () => void | Promise<void>, cls = '') => {
   const b = host.createEl('button', { text, cls })
-  b.onclick = handler
+  b.onclick = () => {
+    void Promise.resolve(handler()).catch(
+      (e) => new Notice(e instanceof Error ? e.message : '操作失败'),
+    )
+  }
   return b
 }
 const icon = (host: HTMLElement, name: string, label: string, handler: () => void, cls = '') => {
@@ -28,7 +32,7 @@ export function buildEntryEditor(
   const el = modal.contentEl
   el.addClass('vl-form')
   const snapshot = JSON.stringify(entry)
-  const draft: Entry = JSON.parse(snapshot)
+  const draft = structuredClone(entry)
   let index = Math.max(
       0,
       entry.contexts.findIndex((c) => c.id === contextId),

@@ -8,14 +8,13 @@ import {
   Plugin,
   MarkdownView,
   TFolder,
-  Modal,
   Setting,
   PluginSettingTab,
   Notice,
   Platform,
   setIcon,
 } from 'obsidian'
-import { validLabel, Config, allowed, valid, locate, filename } from './core'
+import { validLabel, Config, allowed, valid, locate } from './core'
 const wordActions = [
   ['lookup', '查词'],
   ['edit', '收集并编辑'],
@@ -71,7 +70,9 @@ export default class Lab extends Plugin {
   }
   async onload() {
     if (!installBuild && this.app.vault.getName() !== 'VocabularyLab') return
-    this.cfg = { ...this.cfg, ...(await this.loadData()) }
+    const saved: unknown = await this.loadData()
+    if (saved && typeof saved === 'object' && !Array.isArray(saved))
+      this.cfg = { ...this.cfg, ...saved }
     this.cfg.fields = Array.isArray(this.cfg.fields)
       ? [...new Set(this.cfg.fields.filter((k) => typeof k === 'string' && validLabel(k)))]
       : []
@@ -195,13 +196,13 @@ export default class Lab extends Plugin {
     )
       return
     const r = document.caretRangeFromPoint(e.clientX, e.clientY)
-    if (!r || !(r.startContainer instanceof Text) || !e.target.contains(r.startContainer)) return
+    if (!r || !r.startContainer.instanceOf(Text) || !e.target.contains(r.startContainer)) return
     const node = r.startContainer,
       at = r.startOffset
     for (const m of node.data.matchAll(/[A-Za-z]+(?:[-’'][A-Za-z]+)*/g)) {
-      if (at < m.index! || at > m.index! + m[0].length) continue
-      r.setStart(node, m.index!)
-      r.setEnd(node, m.index! + m[0].length)
+      if (at < m.index || at > m.index + m[0].length) continue
+      r.setStart(node, m.index)
+      r.setEnd(node, m.index + m[0].length)
       if (
         !Array.from(r.getClientRects()).some(
           (b) =>
@@ -321,6 +322,7 @@ export default class Lab extends Plugin {
     }
     const b = this.button,
       rect = p.rect
+    b.removeClass('vl-outside-view', 'vl-desktop-corner')
     b.removeAttribute('style')
     const width = b.offsetWidth
     const mobile = Platform.isMobile
@@ -351,7 +353,7 @@ export default class Lab extends Plugin {
         }
       }
       if (rect.bottom < ceiling || rect.top > edge || top < ceiling || top + 44 > edge) {
-        b.style.display = 'none'
+        b.addClass('vl-outside-view')
         return
       }
       b.style.left = left + 'px'
@@ -360,8 +362,7 @@ export default class Lab extends Plugin {
       b.style.left = innerWidth / 2 - width / 2 + 'px'
       b.style.top = Math.max(0, edge - 56) + 'px'
     } else {
-      b.style.right = '20px'
-      b.style.bottom = '84px'
+      b.addClass('vl-desktop-corner')
     }
   }
   async show(p: Pick, mode: 'lookup' | 'edit' | 'basket' = 'edit') {
@@ -413,17 +414,16 @@ class Panel extends PluginSettingTab {
     const heading = book.createDiv('vl-range-head')
     heading.createSpan({ text: '词汇书' })
     const launch = heading.createEl('button', { cls: 'vl-action vl-open-book' })
-    const location = book.createDiv({ cls: 'setting-item-description' })
-    location.style.overflowWrap = 'anywhere'
+    const location = book.createDiv('setting-item-description vl-book-location')
     launch.onclick = async () => {
       if (await l.book.open()) {
         update()
         ;(this.app as AppWithSettings).setting?.close?.()
       }
     }
-    el.createEl('h3', { text: 'AI 释义' })
+    new Setting(el).setName('AI 释义').setHeading()
     l.flow.settings(el)
-    el.createEl('h3', { text: '采集范围' })
+    new Setting(el).setName('采集范围').setHeading()
     const status = el.createEl('p')
     const update = () => {
       const dest = l.book.destination()
@@ -562,7 +562,7 @@ class Panel extends PluginSettingTab {
           void save()
         }),
     )
-    el.createEl('h3', { text: '查词' })
+    new Setting(el).setName('查词').setHeading()
     if (Platform.isMobile)
       new Setting(el)
         .setName('轻点单词显示菜单')
@@ -578,7 +578,7 @@ class Panel extends PluginSettingTab {
       c,
       () => void l.saveData(c).catch(() => new Notice('查词字段保存失败')),
     )
-    el.createEl('h3', { text: '释义字段' })
+    new Setting(el).setName('释义字段').setHeading()
     const box = el.createDiv('vl-def-fields')
     const names = (c.fields ??= [])
     const choices = el.createDiv('vl-presets')
@@ -678,7 +678,7 @@ class Panel extends PluginSettingTab {
       add.addButton((b) => b.setButtonText('添加').onClick(submit))
     }
     drawFields()
-    el.createEl('h3', { text: '阅读外观' })
+    new Setting(el).setName('阅读外观').setHeading()
     l.appearance.settings(el)
     const refreshCardFields = l.flow.cardSettings(el)
     update()

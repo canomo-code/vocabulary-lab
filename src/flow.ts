@@ -4,17 +4,7 @@ import { bindForm } from './form-ui'
 import { buildEntryEditor } from './entry-editor'
 import { cardFieldSettings, renderCardFields, type CardFields } from './card-fields'
 import { presetFor } from './presets'
-import {
-  setIcon,
-  App,
-  Modal,
-  Notice,
-  Platform,
-  MarkdownView,
-  TFile,
-  TFolder,
-  Setting,
-} from 'obsidian'
+import { setIcon, App, Modal, Notice, Platform, MarkdownView, Setting } from 'obsidian'
 import { Store, Job, Entry } from './store'
 import {
   Service,
@@ -58,9 +48,11 @@ const forms = new Map([
 ])
 const root = (s: string) => forms.get(s.toLowerCase()) || s.toLowerCase()
 const message = (e: unknown) => (e instanceof Error ? e.message : '操作失败')
-const btn = (el: HTMLElement, t: string, fn: () => void, cls = '') => {
+const btn = (el: HTMLElement, t: string, fn: () => void | Promise<void>, cls = '') => {
   const b = el.createEl('button', { text: t, cls })
-  b.onclick = fn
+  b.onclick = () => {
+    void Promise.resolve(fn()).catch((e) => new Notice(message(e)))
+  }
   return b
 }
 export class Flow {
@@ -78,8 +70,8 @@ export class Flow {
   private confirmation?: Modal
   constructor(public l: Lab) {
     this.app = l.app
-    this.cardFields = this.app.loadLocalStorage('vl-card-fields') || {}
-    this.service = this.app.loadLocalStorage('vocabulary-service') || {
+    this.cardFields = (this.app.loadLocalStorage('vl-card-fields') as CardFields | null) || {}
+    this.service = (this.app.loadLocalStorage('vocabulary-service') as Service | null) || {
       enabled: false,
       url: '',
       model: '',
@@ -94,7 +86,8 @@ export class Flow {
       (p) => this.inScope(p),
       () => this.l.cfg.folder,
     )
-    this.drafts = this.app.loadLocalStorage(key) || []
+    const drafts: unknown = this.app.loadLocalStorage(key)
+    this.drafts = Array.isArray(drafts) ? (drafts as Draft[]) : []
     for (const d of this.drafts) if (d.status === '分析中') d.status = '已中断，可重试'
     this.l.addCommand({
       id: 'manage-entry',
@@ -407,7 +400,13 @@ export class Flow {
       const badge = this.badge
       if (!badge?.isShown()) new Notice('已放入词篓 · ' + d.word, 1200)
       else if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-        badge.animate([{ backgroundColor: 'var(--background-modifier-hover)' }, { backgroundColor: 'transparent' }], 650)
+        badge.animate(
+          [
+            { backgroundColor: 'var(--background-modifier-hover)' },
+            { backgroundColor: 'transparent' },
+          ],
+          650,
+        )
     } else if (mode === 'auto' && this.service.enabled) {
       void this.run(d)
       new Notice('已开始分析 · 可继续阅读', 1300)
@@ -479,7 +478,7 @@ export class Flow {
         retry()
       }
     }, suggestionTimeout(this.service))
-    ac.signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
+    ac.signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true })
     const retry = () => {
       btn(body, '重试', () => void this.quick(d, rect, paragraph))
       position()
@@ -500,7 +499,7 @@ export class Flow {
       )
       retry()
     } finally {
-      clearTimeout(timer)
+      window.clearTimeout(timer)
     }
   }
   async suggestCapture(
@@ -510,7 +509,7 @@ export class Flow {
     quick?: string[],
   ) {
     if (!d.lemma.trim()) throw Error('请先填写原形')
-    const approved = this.app.loadLocalStorage('vl-approved-url')
+    const approved: unknown = this.app.loadLocalStorage('vl-approved-url')
     if (approved !== endpoint(this.service.url)) throw Error('地址变化，请重新保存密钥')
     const source = this.app.vault.getFileByPath(d.path)
     if (!source || !this.usable(d)) throw Error('来源已失效')
@@ -617,7 +616,7 @@ export class Flow {
               ? message(e)
               : '可手填或重试')
     } finally {
-      clearTimeout(timer)
+      window.clearTimeout(timer)
       if (this.running.get(d.id) === ac) {
         this.running.delete(d.id)
         if (d.status === '分析中') d.status = '已中断'
@@ -627,7 +626,7 @@ export class Flow {
   }
   private showSaved(lemma: string, undo: () => void) {
     this.saveNotice?.hide()
-    const fragment = document.createDocumentFragment()
+    const fragment = createFragment()
     const row = fragment.createDiv('vl-saved')
     row.createSpan({ text: '已保存 · ' + lemma, attr: { title: lemma } })
     const notice = new Notice(fragment, 0)
@@ -651,13 +650,21 @@ export class Flow {
     close.setAttribute('aria-label', '关闭保存提示')
     setIcon(close, 'x')
     const options = { capture: true, passive: true, signal: events.signal }
-    document.addEventListener('pointerdown', (e) => {
-      if (!notice.containerEl.contains(e.target as Node)) hide()
-    }, options)
+    document.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (!notice.containerEl.contains(e.target as Node)) hide()
+      },
+      options,
+    )
     document.addEventListener('wheel', hide, options)
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') hide()
-    }, options)
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key === 'Escape') hide()
+      },
+      options,
+    )
     row.addEventListener('click', (e) => {
       if (!(e.target as Element).closest('button')) hide()
     })
@@ -1065,20 +1072,24 @@ export class Flow {
         el.closest('.internal-embed,.markdown-embed,.popover')
       )
         return
-      const a = el.closest(
+      const a = el.closest<HTMLElement>(
         'a.internal-link,.cm-hmd-internal-link,.cm-link-alias,.cm-link',
-      ) as HTMLElement | null
+      )
       if (!a) return
       let row: number | undefined
       let dest = a.getAttribute('data-href') || ''
       if (v.getMode() === 'source') {
-        const cm = (v.editor as any).cm
+        const cm = (
+          v.editor as typeof v.editor & {
+            cm?: { posAtCoords(coords: { x: number; y: number }): number | null }
+          }
+        ).cm
         const offset = cm?.posAtCoords?.({ x: ev.clientX, y: ev.clientY })
         if (offset == null) return
         const pos = v.editor.offsetToPos(offset),
           line = v.editor.getLine(pos.line)
         const ref = [...line.matchAll(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g)].find(
-          (m) => m.index! <= pos.ch && m.index! + m[0].length >= pos.ch,
+          (m) => m.index <= pos.ch && m.index + m[0].length >= pos.ch,
         )
         if (ref) dest = ref[1]
         row = pos.line

@@ -25,7 +25,7 @@ export class Book {
   constructor(private l: Lab) {
     const { workspace: w, vault: v } = l.app
     const schedule = () => {
-      clearTimeout(this.timer)
+      window.clearTimeout(this.timer)
       this.timer = window.setTimeout(() => this.sync(), 50)
     }
     l.registerEvent(
@@ -62,7 +62,7 @@ export class Book {
       }),
     )
     l.register(() => {
-      clearTimeout(this.timer)
+      window.clearTimeout(this.timer)
       for (const view of this.pages.keys()) this.close(view)
     })
     l.addRibbonIcon('book-open', '打开词汇书', () => void this.open())
@@ -155,7 +155,7 @@ export class Book {
       )
         throw Error('请先保存并关闭目录的编辑窗口')
       const links = files.map((f) => {
-        if (!l.appearance.managed(f.path) || /[#^|\[\]\r\n]/.test(f.path))
+        if (!l.appearance.managed(f.path) || /[#^|[\]\r\n]/.test(f.path))
           throw Error('词条目录已变化或路径无效')
         return '- [[' + f.path.slice(0, -3) + '|' + f.basename.slice(4) + ']]'
       })
@@ -178,7 +178,7 @@ export class Book {
           parts.length !== 2 ||
           rest?.length !== 2 ||
           parts[0].includes(end) ||
-          !rest[0].split(/\r?\n/).every((line) => !line.trim() || /^- \[\[[^\[\]]+\]\]$/.test(line))
+          !rest[0].split(/\r?\n/).every((line) => !line.trim() || /^- \[\[[^[\]]+\]\]$/.test(line))
         )
           throw Error('目录标记内存在手写内容，已停止更新')
         return parts[0] + chunk + rest[1]
@@ -211,7 +211,7 @@ export class Book {
   }
   refresh() {
     for (const v of this.pages.keys()) this.close(v)
-    clearTimeout(this.timer)
+    window.clearTimeout(this.timer)
     this.timer = window.setTimeout(() => this.sync(), 90)
   }
   restyle() {
@@ -409,7 +409,7 @@ export class Book {
         Array.from({ length: seg.end - seg.start }, (_, j) => read(seg.start + j)),
       )
       if (!current() || mounted.get(box) !== token) return
-      const frag = box.ownerDocument.createElement('div')
+      const frag = createDiv()
       rows.forEach((entry, j) => {
         const index = seg.start + j
         if (entry) {
@@ -424,7 +424,7 @@ export class Book {
         box.getBoundingClientRect().bottom <=
           root.getBoundingClientRect().top + toolbar.offsetHeight + 4
       box.replaceChildren(...Array.from(frag.children))
-      box.style.height = ''
+      box.style.removeProperty('height')
       seg.estimated = false
       if (above) {
         root.scrollTop += box.getBoundingClientRect().height - oldHeight
@@ -442,7 +442,7 @@ export class Book {
           if (item.isIntersecting) void mount(box, seg)
           else if (box.childElementCount && item.boundingClientRect.height) {
             seg.height = item.boundingClientRect.height
-            box.style.height = seg.height + 'px'
+            box.setCssStyles({ height: seg.height + 'px' })
             mounted.delete(box)
             box.empty()
           }
@@ -456,7 +456,7 @@ export class Book {
       page.chunks.push(seg)
       page.count = seg.end
       if (seg.estimated) sparse = true
-      if (seg.height) box.style.height = seg.height + 'px'
+      if (seg.height) box.setCssStyles({ height: seg.height + 'px' })
       if (large) page.window!.observe(box)
       return box
     }

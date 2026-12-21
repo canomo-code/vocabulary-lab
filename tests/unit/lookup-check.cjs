@@ -203,6 +203,9 @@ const run = async (keys, result, opts = {}, app, context) => {
   await assert.rejects(run(undefined, first + '{"lemma":"go","meaning":"走"}'), /不同原形/)
   await assert.rejects(run(['zh'], dup + '{"zh":'))
   await assert.rejects(run(['zh'], dup + 'untrusted'))
+  for (const invalid of ['null', '[]', '{"type":"json_object","data":[1]}'])
+    await assert.rejects(run(['zh'], invalid))
+  assert.equal((await run(['zh'], { zh: { value: 'invalid' } })).out.zh, '')
   console.log(
     'PASS: stable prefix, consecutive objects, escaped strings, no retries, malformed/conflicting output rejected',
   )

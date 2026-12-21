@@ -12,7 +12,7 @@ export function editStyle(app: App, look: Look, apply: (value: Look) => void) {
   input.accept = '.json,application/json'
   const editor = el.createEl('textarea')
   editor.rows = 12
-  editor.style.width = '100%'
+  editor.addClass('vl-style-json')
   editor.setAttribute('aria-label', '样式 JSON')
   editor.value = exportLook(look)
   editor.maxLength = maxBytes + 1
@@ -63,7 +63,7 @@ export function editStyle(app: App, look: Look, apply: (value: Look) => void) {
       b.setButtonText('下载').onClick(() => {
         const value = read()
         if (!value) return
-        const link = el.ownerDocument.createElement('a')
+        const link = createEl('a')
         link.href = URL.createObjectURL(new Blob([exportLook(value)], { type: 'application/json' }))
         link.download = 'vocabulary-lab-style.json'
         link.click()

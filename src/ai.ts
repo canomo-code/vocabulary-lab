@@ -211,6 +211,27 @@ function lookupPrompt(styleGuide: string, plan: ReturnType<typeof lookupPlan>, p
   ].join('\n')
 }
 
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
+}
+
+function modelObject(value: unknown) {
+  const obj = record(value)
+  const result = obj?.type === 'json_object' && !obj.lemma && obj.data ? record(obj.data) : obj
+  if (!result) throw Error('无法解析模型结果')
+  return result
+}
+
+function firstItem(value: unknown): unknown {
+  return Array.isArray(value) ? value[0] : undefined
+}
+
+function modelText(value: unknown) {
+  return typeof value === 'string' ? value.trim().slice(0, 1500) : ''
+}
+
 // Only recover a sequence of complete JSON objects. Never splice values from
 // different answers, or interpret braces inside a quoted string as boundaries.
 function parseResponse(text: string) {
@@ -219,13 +240,13 @@ function parseResponse(text: string) {
     .replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, '')
     .trim()
   try {
-    return JSON.parse(clean)
+    return modelObject(JSON.parse(clean))
   } catch (error) {
     let start = 0,
       depth = 0,
       quoted = false,
       escape = false
-    const objects = []
+    const objects: Record<string, unknown>[] = []
     for (let i = 0; i < clean.length; i++) {
       const c = clean[i]
       if (!depth) {
@@ -240,14 +261,15 @@ function parseResponse(text: string) {
       } else if (c === '"') quoted = true
       else if (c === '{') depth++
       else if (c === '}' && --depth === 0) {
-        const value = JSON.parse(clean.slice(start, i + 1))
-        objects.push(
-          value?.type === 'json_object' && !value.lemma && value.data ? value.data : value,
-        )
+        objects.push(modelObject(JSON.parse(clean.slice(start, i + 1))))
       }
     }
     if (depth || objects.length < 2) throw error
-    const lemmas = new Set(objects.map((o) => o?.lemma?.toLowerCase?.()).filter(Boolean))
+    const lemmas = new Set(
+      objects
+        .map((o) => (typeof o.lemma === 'string' ? o.lemma.toLowerCase() : ''))
+        .filter(Boolean),
+    )
     if (lemmas.size > 1) throw Error('服务返回多个不同原形，请重试')
     return objects[0]
   }
@@ -350,7 +372,7 @@ export async function suggest(
     ? await requestUrl({ url, ...opts, throw: false }).then((r) => ({
         ok: r.status === 200,
         status: r.status,
-        json: async () => r.json,
+        json: async (): Promise<unknown> => r.json,
       }))
     : await fetch(url, {
         ...opts,
@@ -360,33 +382,26 @@ export async function suggest(
         signal,
       })
   if (!res.ok) throw Error('服务返回 HTTP ' + res.status)
-  const text = (await res.json()).choices?.[0]?.message?.content
-  const parsed = parseResponse(String(text))
-  // Some JSON-mode responses wrap the object in {type: "json_object", data: ...}.
-  const obj = parsed?.type === 'json_object' && !parsed.lemma && parsed.data ? parsed.data : parsed
-  if (!obj || typeof obj !== 'object') throw Error('无法解析模型结果')
+  const response = record(await res.json())
+  const choice = record(firstItem(response?.choices))
+  const text = record(choice?.message)?.content
+  if (typeof text !== 'string') throw Error('无法解析模型结果')
+  const obj = parseResponse(text)
+  const extra = record(obj.extra)
   const headword =
-    obj.lemma ?? (Array.isArray(obj.lemmas) && obj.lemmas.length === 1 ? obj.lemmas[0] : '')
-  const val = (k: string) =>
-    (!lookup || lookup.enabled.has(k)) && typeof obj[k] === 'string'
-      ? obj[k].trim().slice(0, 1500)
-      : ''
+    obj.lemma ?? (Array.isArray(obj.lemmas) && obj.lemmas.length === 1 ? firstItem(obj.lemmas) : '')
+  const val = (k: string) => (!lookup || lookup.enabled.has(k) ? modelText(obj[k]) : '')
   const needLemma = !lookup || lookup.enabled.has('lemma')
   const canonical = !needLemma ? lemma || word : typeof headword === 'string' ? headword.trim() : ''
   if (
-    (needLemma && !/^[\p{L}\d ’'\-]{1,96}$/u.test(canonical)) ||
+    (needLemma && !/^[\p{L}\d ’'-]{1,96}$/u.test(canonical)) ||
     (!lookup && service.range !== 'word' && !val('meaning'))
   )
     throw Error('无法解析模型结果')
   const phrase = val('phrase')
   const source = service.range === 'word' ? '' : targetSentence || context
   const value: Suggestion = {
-    extra: Object.fromEntries(
-      names.map((name) => [
-        name,
-        typeof obj.extra?.[name] === 'string' ? obj.extra[name].trim().slice(0, 1500) : '',
-      ]),
-    ),
+    extra: Object.fromEntries(names.map((name) => [name, modelText(extra?.[name])])),
     lemma: canonical,
     pos: val('pos'),
     en: val('en'),
