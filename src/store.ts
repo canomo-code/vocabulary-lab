@@ -25,14 +25,41 @@ export {
 } from './entry-format'
 
 const shifted = '原文已变化，无法确认选区，请重新选词'
-const blockEnd = /[ \t]+\^([a-zA-Z0-9-]+)[ \t]*$/
+const blockEnd = /(?:^|[ \t]+)\^([a-zA-Z0-9-]+)[ \t]*$/
+// Obsidian requires a terminal block ID. Preserve spaces by moving them
+// before the ID, so removing the delimiter restores the original line.
+function normalizeAnchor(line: string) {
+  return line.replace(/(\^src-[a-z0-9]+)([ \t]+)(\r?)$/, '$2$1$3')
+}
 // Strip only our own links for comparisons. Offsets stay in source coordinates.
 function plain(line: string) {
   return line
-    .replace(/[ \t]+\^src-[a-z0-9]+$/, '')
+    .replace(/[ \t]+\^src-[a-z0-9]+[ \t]*$/, '')
     .replace(/\[\[[^\]\n|]+\/VOC-[^\]\n|]+#\^ctx-[a-z0-9]+\|([^\]\n]+)\]\]/g, '$1')
 }
-function plan(src: string, j: Job, target: string) {
+// Metadata supplies Markdown boundaries (including fences, rules and HTML).
+// During import or an editor transaction the index may still describe older text.
+function paragraphEnd(rows: string[], row: number, sections?: import('obsidian').SectionCache[]) {
+  const section = sections?.find(({ position: p }) => p.start.line <= row && row <= p.end.line)
+  if (section?.type === 'paragraph') {
+    const { start, end } = section.position
+    if (
+      rows[end.line]?.length === end.col &&
+      rows.slice(start.line, end.line + 1).every((l) => l.trim())
+    )
+      return end.line
+  }
+  let end = row
+  while (
+    end + 1 < rows.length &&
+    rows[end + 1].trim() &&
+    !/^\s*(?:#|>|[-*+] |\d+[.)] |[|]|\x60{3,}|~{3,}|(?:[-*_]\s*){3,}$|<)/.test(rows[end + 1])
+  )
+    end++
+  return end
+}
+
+function plan(src: string, j: Job, target: string, sections?: import('obsidian').SectionCache[]) {
   const marker = '#^ctx-' + j.id + '|'
   const link = '[[' + target.slice(0, -3) + marker + j.word + ']]'
   const rows = src.split(/\r?\n/)
@@ -41,13 +68,7 @@ function plan(src: string, j: Job, target: string) {
   const row = existing ? rows.findIndex((s) => s.includes(link)) : j.row
   const line = rows[row]
   requireOk(line && (!j.update || existing), shifted)
-  let end = row
-  while (
-    end + 1 < rows.length &&
-    rows[end + 1].trim() &&
-    !/^\s*(?:#|>|[-*+] |\d+\. |[|])/.test(rows[end + 1])
-  )
-    end++
+  const end = paragraphEnd(rows, row, sections)
   const oldBlock = rows[end].match(blockEnd)?.[1]
   const block = oldBlock || 'src-' + j.id
   requireOk(
@@ -83,8 +104,9 @@ function plan(src: string, j: Job, target: string) {
   )
   const offsets = [0]
   for (const br of src.matchAll(/\r?\n/g)) offsets.push(br.index + br[0].length)
-  const append = offsets[end] + rows[end].trimEnd().length
-  const withBlock = oldBlock ? src : src.slice(0, append) + ' ^' + block + src.slice(append)
+  const tail = rows[end]
+  const fixed = oldBlock ? normalizeAnchor(tail) : tail + ' ^' + block
+  const withBlock = src.slice(0, offsets[end]) + fixed + src.slice(offsets[end] + tail.length)
   const pos = offsets[row] + i
   return { block, next: withBlock.slice(0, pos) + link + withBlock.slice(pos + j.word.length) }
 }
@@ -239,6 +261,99 @@ export class Store {
     this.queue = run.catch(() => {})
     return run
   }
+  // Repair only indexed paragraphs containing the matching original context.
+  // Run on explicit request, never on render or import.
+  repairBlocks(source: TFile) {
+    const path = source.path
+    const run = this.queue.then(async () => {
+      const guard = () =>
+        requireOk(
+          this.allowed(path) && this.app.vault.getAbstractFileByPath(path) === source,
+          shifted,
+        )
+      guard()
+      const before = await this.fetch(source)
+      const sections = this.app.metadataCache.getFileCache(source)?.sections
+      requireOk(sections, '请等待文稿索引完成后重试')
+      const rows = before.split('\n')
+      let count = 0
+      for (const {
+        type,
+        position: { start, end },
+      } of sections) {
+        if (type !== 'paragraph') continue
+        const tail = rows[end.line]?.replace(/\r$/, '')
+        const match = tail?.match(/ \^src-([a-z0-9]+)([ \t]+)$/)
+        if (!match || end.col !== tail.length) continue
+        const paragraph = rows.slice(start.line, end.line + 1).join('\n')
+        const owns = Array.from(
+          paragraph.matchAll(/\[\[([^\]\n|]+)#\^ctx-([a-z0-9]+)\|[^\]\n]+\]\]/g),
+        ).some((link) => link[1].startsWith(this.folder() + '/VOC-') && link[2] === match[1])
+        if (!owns) continue
+        rows[end.line] = normalizeAnchor(rows[end.line])
+        count++
+      }
+      if (count)
+        await this.modify(
+          source,
+          guard,
+          (text) => {
+            requireOk(text === before, shifted)
+            return rows.join('\n')
+          },
+          true,
+        )
+      return count
+    })
+    this.queue = run.catch(() => {})
+    return run
+  }
+
+  // Retain handwritten IDs, shared anchors and indexed references in other notes.
+  private releaseBlock(
+    before: string,
+    text: string,
+    entry: Entry,
+    remaining: string,
+    item: Entry['contexts'][number],
+  ) {
+    if (item.block !== 'src-' + item.id) return text
+    const ref = '#^' + item.block
+    if (remaining.includes(ref) || text.includes(ref)) return text
+    const rows = text.split('\n')
+    const matches = rows.flatMap((line, i) =>
+      line.replace(/\r$/, '').match(blockEnd)?.[1] === item.block ? [i] : [],
+    )
+    if (matches.length !== 1) return text
+    const end = matches[0]
+    let first = end
+    while (first > 0 && rows[first - 1].trim()) first--
+    if (
+      rows.slice(first, end + 1).some((line) => line.includes('#^ctx-')) ||
+      !before
+        .split('\n')
+        .slice(first, end + 1)
+        .some((line) => line.includes('#^ctx-' + item.id + '|'))
+    )
+      return text
+    const cache = this.app.metadataCache
+    if (cache) {
+      for (const [path, targets] of Object.entries(cache.resolvedLinks)) {
+        if (!targets[item.path] || path === entry.path) continue
+        const info = cache.getCache(path)
+        if (
+          !info ||
+          [info.links, info.embeds, info.frontmatterLinks].some((group) =>
+            group?.some((link) => link.link.includes(ref)),
+          )
+        )
+          return text
+      }
+    }
+    rows[end] = rows[end].replace(/ \^src-[a-z0-9]+([ \t]*\r?)$/, '$1')
+    return rows.join('\n')
+  }
+
   // null explicitly selects the entire entry. An unknown ID must never widen the operation.
   withdraw(entry: Entry, id: string | null) {
     const run = this.queue.then(async () => {
@@ -297,6 +412,10 @@ export class Store {
           '原文链接缺失或重复，未撤回：' + path,
         )
         change.after = change.after.replace(link, () => item.word)
+      }
+      for (const item of selected) {
+        const change = changes.get(item.path)!
+        change.after = this.releaseBlock(change.before, change.after, entry, last ? '' : next, item)
       }
       const check = (text: string, expected: string, replacement: string) => {
         requireOk(text === expected, '文件已变化，请重新打开后再试')
@@ -371,7 +490,9 @@ export class Store {
           this.path(j.lemma) === target,
         '目录或文件已变化，请检查后重试',
       )
-    const initial = plan(await this.fetch(source), j, target)
+    const prepare = (text: string) =>
+      plan(text, j, target, this.app.metadataCache?.getFileCache(source)?.sections)
+    const initial = prepare(await this.fetch(source))
     guard()
     const f = vault.getAbstractFileByPath(target)
     const transform = (old: string, exists: boolean) => {
@@ -397,7 +518,7 @@ export class Store {
       guard()
       if (!j.update)
         await this.modify(source, guard, (text) => {
-          const current = plan(text, j, target)
+          const current = prepare(text)
           requireOk(current.block === initial.block, shifted)
           return current.next
         })

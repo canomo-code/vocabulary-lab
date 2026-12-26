@@ -26,6 +26,26 @@ function load(name) {
   return mod
 }
 const { Store } = load('store')
+const { locate } = load('core')
+const md = 'One willow.\\\r\n  **Next** [tree](url) and willow.  '
+const dom = 'One willow.\nNext tree and willow.'
+for (const row of [0, -1]) {
+  const hit = locate(md, row, dom.lastIndexOf('willow'), 'willow', dom)
+  assert.equal(hit.row, 1)
+  assert.equal(hit.col, md.split('\n')[1].indexOf('willow'))
+}
+assert.equal(locate(md, -1, dom.indexOf('tree'), 'tree', dom), undefined)
+assert.equal(locate(md + '\n\n' + md, -1, 4, 'willow', dom), undefined)
+assert.equal(locate('Tree.\nOther.', 0, 6, 'willow', 'Tree.\nwillow'), undefined)
+assert.equal(
+  locate('**[[Words/VOC-one#^ctx-a|One]]** tree.', 0, 4, 'tree', 'One tree.').word,
+  'tree',
+)
+assert.equal(locate('A willow. ^src-abc  ', 0, 2, 'willow', 'A willow. ^src-abc  ').col, 2)
+assert.equal(locate('A willow.', 0, 2, 'willow').col, 2)
+console.log(
+  'PASS: multiline reading, indentation, hard breaks, links, stale and ambiguous fallback',
+)
 const { parse, entryHeader } = load('entry-format')
 const example = fs
   .readFileSync('docs/词条存储规范.md', 'utf8')
@@ -336,7 +356,22 @@ const job = {
   assert.equal(another.text, second)
   app.vault.trash = trash
   await bulk.withdraw(whole, null)
-  assert(!source.text.includes('#^ctx-') && another.text.startsWith('A bank.'))
+  assert(!source.text.includes('#^ctx-') && another.text === 'A bank.')
+  const external = await bulk.save({
+    ...job,
+    path: another.path,
+    id: 'linked',
+    line: another.text,
+    col: 2,
+  })
+  app.metadataCache = {
+    resolvedLinks: { 'Note.md': { [another.path]: 1 } },
+    getCache: () => ({ embeds: [{ link: 'Reading/Another#^src-linked' }] }),
+    getFileCache: () => null,
+  }
+  await bulk.withdraw(external, null)
+  assert.equal(another.text, 'A bank. ^src-linked')
+  console.log('PASS: orphan anchor removal and external embed protection')
   assert.equal(await bulk.lookup('bank'), null)
   console.log(
     'PASS: multi-file withdrawal, preflight, rollback, editor save failure, handwritten notes',

@@ -28,6 +28,7 @@ type Pick = {
   row: number
   col: number
   rendered?: string
+  snapshot?: string
   clicked?: boolean
   paragraph?: Element | null
   rect?: DOMRect
@@ -43,7 +44,7 @@ export default class Lab extends Plugin {
     recursive: false,
     button: 'bottom',
   }
-  sections = new WeakMap<Element, () => { lineStart: number; lineEnd: number } | null>()
+  sections = new WeakMap<Element, () => import('obsidian').MarkdownSectionInformation | null>()
   button?: HTMLElement
   last?: Pick
   version = 0
@@ -83,8 +84,9 @@ export default class Lab extends Plugin {
     this.book = new Book(this)
     this.addSettingTab(new Panel(this))
     this.registerMarkdownPostProcessor((el, ctx) => {
-      if (allowed(this.cfg, ctx.sourcePath, this.dir) || this.appearance.managed(ctx.sourcePath))
-        this.sections.set(el, () => ctx.getSectionInfo(el))
+      // A rendered section can outlive a rename, move or change of scope.
+      // Check permissions at selection and write time, never cache eligibility.
+      this.sections.set(el, () => ctx.getSectionInfo(el))
     })
     const ws = this.app.workspace
     this.registerEvent(ws.on('active-leaf-change', this.reset))
@@ -113,6 +115,20 @@ export default class Lab extends Plugin {
           return true
         },
       })
+    this.addCommand({
+      id: 'repair-source-blocks',
+      name: '修复当前文稿中显示的词汇块标识',
+      checkCallback: (checking) => {
+        const v = this.current()
+        if (!this.ok(v) || !v.file) return false
+        if (!checking)
+          void this.flow.store
+            .repairBlocks(v.file)
+            .then((n) => new Notice(n ? '已修复块标识：' + n : '未发现可安全修复的块标识'))
+            .catch((e: unknown) => new Notice(e instanceof Error ? e.message : '修复失败'))
+        return true
+      },
+    })
     this.registerDomEvent(document, 'click', (e) => this.pickWord(e))
     this.registerDomEvent(document, 'keydown', (e) => {
       if (e.key === 'Escape') this.reset()
@@ -252,27 +268,31 @@ export default class Lab extends Plugin {
       }
     }
     if (!r || r.collapsed || !v.contentEl.contains(r.commonAncestorContainer)) return
-    const el = r.startContainer.parentElement?.closest('p')
+    const el = (
+      r.startContainer.instanceOf(Element) ? r.startContainer : r.startContainer.parentElement
+    )?.closest('p')
     if (
       !el ||
       !el.contains(r.endContainer) ||
       !el.closest('.markdown-preview-view') ||
       el.closest('.markdown-embed,.internal-embed,.popover,blockquote,table,li') ||
-      el.querySelector('img,.internal-embed') ||
-      r.startContainer.parentElement?.closest('a')
+      r.startContainer.parentElement?.closest('a,code,.internal-embed,.markdown-embed') ||
+      r.endContainer.parentElement?.closest('a,code,.internal-embed,.markdown-embed')
     )
       return
     let parent: Element | null = el
     while (parent && !this.sections.has(parent)) parent = parent.parentElement
     const info = parent && this.sections.get(parent)?.()
-    if (!info) return
+    if (!info && !el.closest('.el-p')) return
+
     const before = r.cloneRange()
     before.selectNodeContents(el)
     before.setEnd(r.startContainer, r.startOffset)
     return {
       ...base,
       raw: r.toString(),
-      row: info.lineStart,
+      row: info?.lineStart ?? -1,
+      snapshot: info?.text ?? v.getViewData(),
       col: before.toString().length,
       paragraph: el,
       rendered: el.textContent || '',
@@ -376,7 +396,12 @@ export default class Lab extends Plugin {
     if (!check()) return
     const src = p.mode === 'source' ? p.v.editor.getValue() : await this.app.vault.read(p.v.file!)
     if (!check()) return
-    const hit = locate(src, p.row, p.col, p.raw, p.rendered)
+    // A re-import can move identical lines while the selection menu is open.
+    const unchanged =
+      p.snapshot === undefined ||
+      p.snapshot === src ||
+      p.snapshot.replace(/\r\n/g, '\n') === src.replace(/\r\n/g, '\n')
+    const hit = unchanged ? locate(src, p.row, p.col, p.raw, p.rendered) : undefined
     this.reset()
     if (!hit || (p.source !== undefined && hit.line !== p.source)) {
       new Notice('无法唯一定位，请重新选择普通段落中的文字。未写入。')

@@ -67,42 +67,72 @@ export function filename(word: string, files: string[]) {
     : name
 }
 export function projection(line: string) {
-  const original = line
+  // Protect link destinations and labels from capture, while preserving
+  // visible labels and original offsets for the surrounding prose.
+  const links = new Map<number, { length: number; label: string }>()
   line = line
-    .replace(/ +\^[A-Za-z0-9-]+$/, '')
-    .replace(/\[\[[^[\]|]+#\^ctx-[a-z0-9-]+\|[^[\]|]+\]\]/gi, (m) => ' '.repeat(m.length))
+    .replace(/[ \t]+\^[A-Za-z0-9-]+[ \t]*$/, '')
+    .replace(/(?<!\\)\\$/, '')
+    .replace(
+      /(?<!!)(?:\[\[([^[\]|]+)(?:\|([^[\]|]+))?\]\]|\[([^[\]]+)\]\([^()\n]+\))/g,
+      (token, target, alias, label, offset) => {
+        links.set(offset, { length: token.length, label: label ?? alias ?? target })
+        return ' '.repeat(token.length)
+      },
+    )
   if (/^\s*(?:[>|#]|[-*+] |\d+\. | {4})|[|[\]<>~\\]|!\(|\*\*\*|__|&\w+;/.test(line)) return
   const map: number[] = []
   let visible = ''
+  const append = (i: number) => {
+    const link = links.get(i)
+    if (link) {
+      visible += link.label
+      for (let j = 0; j < link.label.length; j++) map.push(-1)
+      return i + link.length
+    }
+    visible += line[i]
+    map.push(i)
+    return i + 1
+  }
   for (let i = 0; i < line.length; ) {
-    if (original.startsWith('[[', i)) {
-      const end = original.indexOf(']]', i),
-        label = original.indexOf('|', i) + 1
-      if (end < 0 || !label) return
-      for (let k = label; k < end; k++) {
-        visible += original[k]
-        map.push(-1)
-      }
-      i = end + 2
+    if (links.has(i)) {
+      i = append(i)
       continue
     }
     const token = line.slice(i).match(/^(\x60\d{1,2}:\d\d(?::\d\d)?\x60|\*\*[^*]+\*\*|\*[^*]+\*)/)
     if (token) {
       const t = token[0],
         k = t.startsWith('**') ? 2 : 1
-      for (let j = k; j < t.length - k; j++) {
-        visible += t[j]
-        map.push(i + j)
-      }
+      for (let j = i + k; j < i + t.length - k; ) j = append(j)
       i += t.length
     } else {
       if (line[i] === '*' || line[i] === '\x60') return
-      visible += line[i]
-      map.push(i++)
+      i = append(i)
     }
   }
   return { visible, map }
 }
+// Obsidian renders a paragraph as one DOM range, including line feeds after
+// <br>. Convert its UTF-16 offset before comparing a single Markdown line.
+function readingPosition(lines: string[], row: number, column: number, rendered: string) {
+  const parts = rendered.split('\n')
+  const before = rendered.slice(0, column)
+  const delta = before.split('\n').length - 1
+  const text = parts[delta]
+  if (row < 0) {
+    // Already-rendered views can predate plugin registration. Never guess
+    // between identical occurrences when the section callback is unavailable.
+    for (let i = 0; i + parts.length <= lines.length; i++) {
+      if (!parts.every((part, j) => projection(lines[i + j])?.visible.trim() === part.trim()))
+        continue
+      if (row >= 0) return
+      row = i
+    }
+    if (row < 0) return
+  }
+  return { row: row + delta, column: column - before.lastIndexOf('\n') - 1, text }
+}
+
 export function locate(src: string, row: number, column: number, raw: string, rendered?: string) {
   if (rendered === undefined) {
     const pair = raw.match(/^(\*\*|\*)([^*]+)\1$/)
@@ -111,8 +141,15 @@ export function locate(src: string, row: number, column: number, raw: string, re
       raw = pair[2]
     }
   }
-  const lines = src.split(/\r?\n/),
-    line = lines[row],
+  const lines = src.split(/\r?\n/)
+  if (rendered !== undefined) {
+    const pos = readingPosition(lines, row, column, rendered)
+    if (!pos) return
+    row = pos.row
+    column = pos.column
+    rendered = pos.text
+  }
+  const line = lines[row],
     word = raw.trim()
   if (!line || !/[a-zA-Z]/.test(word) || /[\r\n]/.test(raw) || !/^[-\p{L}\p{M}\d’' ]+$/u.test(word))
     return
@@ -121,8 +158,11 @@ export function locate(src: string, row: number, column: number, raw: string, re
   const start = column + raw.length - raw.trimStart().length
   let col = start
   if (rendered !== undefined) {
-    if (m.visible.trimEnd() !== rendered.trimEnd()) return
-    col = m.map[start]
+    // Continuation indentation is omitted by the Markdown renderer.
+    const displayed = rendered.replace(/[ \t]+\^src-[a-z0-9]+[ \t]+$/, '')
+    if (m.visible.trim() !== displayed.trim()) return
+    const indent = (s: string) => s.length - s.trimStart().length
+    col = m.map[start + indent(m.visible) - indent(displayed)]
   }
   if (col < 0 || col == null || line.slice(col, col + word.length) !== word || !m.map.includes(col))
     return

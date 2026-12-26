@@ -1352,7 +1352,12 @@ export class Flow {
       if (id !== null) info.createEl('blockquote', { text: c.sentence })
       const paths = new Set(selected.map((x) => x.path))
       info.createEl('p', {
-        text: '将恢复 ' + paths.size + ' 篇文稿中的 ' + selected.length + ' 处原词，保留段落标识。',
+        text:
+          '将恢复 ' +
+          paths.size +
+          ' 篇文稿中的 ' +
+          selected.length +
+          ' 处原词，并清理不再使用的插件块标识。',
       })
       const list = info.createEl('ul', { cls: 'vl-affected' })
       for (const path of paths) list.createEl('li', { text: path })
