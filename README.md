@@ -1,6 +1,6 @@
 # Vocabulary Lab
 
-[Install from Obsidian](https://community.obsidian.md/plugins/vocabulary-lab) · [中文说明](#中文说明) · [Download 0.19.3](https://github.com/canomo-code/vocabulary-lab/raw/0.19.3/downloads/vocabulary-lab-0.19.3.zip) · [Report an issue](https://github.com/canomo-code/vocabulary-lab/issues)
+[Install from Obsidian](https://community.obsidian.md/plugins/vocabulary-lab) · [中文说明](#中文说明) · [Download 0.19.4](https://github.com/canomo-code/vocabulary-lab/raw/0.19.4/downloads/vocabulary-lab-0.19.4.zip) · [Report an issue](https://github.com/canomo-code/vocabulary-lab/issues)
 
 Vocabulary Lab is an **Obsidian plugin for learning English while reading**. Save a word or phrase with its original sentence, group examples by meaning, and jump back to the paragraph where you found it. Search your vocabulary across notes or collect words in a basket to review later. The interface is in Chinese. Tested on Windows and Android.
 
@@ -12,7 +12,7 @@ To update, check for updates under **Community plugins** and select **Update** n
 
 ### Manual installation
 
-1. Download the [plugin ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.3/downloads/vocabulary-lab-0.19.3.zip) and extract the `vocabulary-lab` folder into `.obsidian/plugins/` inside your vault.
+1. Download the [plugin ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.4/downloads/vocabulary-lab-0.19.4.zip) and extract the `vocabulary-lab` folder into `.obsidian/plugins/` inside your vault.
 2. Check that `main.js`, `styles.css` and `manifest.json` are directly inside `.obsidian/plugins/vocabulary-lab/`.
 3. Restart Obsidian and enable Vocabulary Lab under **Settings → Community plugins**. When updating, keep your existing `data.json`.
 
@@ -22,6 +22,8 @@ To update, check for updates under **Community plugins** and select **Update** n
 2. In a note under `Reading`, write “A willow stood beside the river.” Select **willow**, choose **收集并编辑** (collect and edit), enter a definition, and click **确认保存** (save). On Android, long-press to select text.
 3. Saving creates `Words/VOC-willow.md` and turns the selected text into an internal link. The plugin adds a block ID to the source paragraph if needed. Choose **放入词篓** (add to basket) to defer editing without changing the source note.
 4. Run **打开词汇书** (open vocabulary book) from the command palette. Search for *willow* and click **返回原文** to revisit the original passage.
+
+If an older source note shows a block ID in Reading view, run **修复当前文稿中显示的词汇块标识** to move trailing spaces before matching Vocabulary Lab block IDs in that note.
 
 Removing the final example moves the entire vocabulary note, including handwritten additions, to the vault trash. Review the affected notes before confirming.
 
@@ -35,7 +37,7 @@ You can choose a JSON style file outside the vault. Clicking **复制** in the s
 
 **在 Obsidian 里读英文、收生词，复习时回到第一次读到它的那句话。**
 
-[社区安装](https://community.obsidian.md/plugins/vocabulary-lab) · [下载 0.19.3 安装包](https://github.com/canomo-code/vocabulary-lab/raw/0.19.3/downloads/vocabulary-lab-0.19.3.zip) · [安装](#安装) · [第一次收词](#第一次收词) · [样式手册](docs/样式导入.md) · [反馈问题](https://github.com/canomo-code/vocabulary-lab/issues)
+[社区安装](https://community.obsidian.md/plugins/vocabulary-lab) · [下载 0.19.4 安装包](https://github.com/canomo-code/vocabulary-lab/raw/0.19.4/downloads/vocabulary-lab-0.19.4.zip) · [安装](#安装) · [第一次收词](#第一次收词) · [样式手册](docs/样式导入.md) · [反馈问题](https://github.com/canomo-code/vocabulary-lab/issues)
 
 **Obsidian 1.14.4+** · Windows / Android · 中文界面 · 作者 [Canomo](https://github.com/canomo-code)
 
@@ -64,7 +66,7 @@ Vocabulary Lab 是一款用于英文精读和听力文稿学习的 **[Obsidian](
 
 ### 手动安装与更新
 
-1. 下载 [vocabulary-lab-0.19.3.zip](https://github.com/canomo-code/vocabulary-lab/raw/0.19.3/downloads/vocabulary-lab-0.19.3.zip)。GitHub 的 **Code → Download ZIP** 下载的是源码。
+1. 下载 [vocabulary-lab-0.19.4.zip](https://github.com/canomo-code/vocabulary-lab/raw/0.19.4/downloads/vocabulary-lab-0.19.4.zip)。GitHub 的 **Code → Download ZIP** 下载的是源码。
 2. 解压，把整个 `vocabulary-lab` 文件夹放进目标库的 `.obsidian/plugins/`。Android 文件管理器可能需要先开启「显示隐藏文件」。更改过 Obsidian 配置目录的用户请使用实际路径。
 3. 重新加载 Obsidian，在 **设置 → 第三方插件** 中启用 **Vocabulary Lab**。若插件未出现，请检查是否多套了一层同名目录。
 
@@ -121,7 +123,7 @@ Vocabulary Lab 是一款用于英文精读和听力文稿学习的 **[Obsidian](
 
 「撤回收录」可选择当前例句或整个词条。撤回时原文链接恢复为普通文字，仅清理能确认由本次收录生成且未被共用的块标识。**撤回最后一条例句或整个词条会将整篇词条连同手写内容移入库内回收站**，请先核对确认框列出的文稿和次数。
 
-### 开发版 · 旧文稿中的块标识
+### 修复旧文稿中的块标识
 
 如果阅读视图里露出旧版写入的 `^src-…`，请在该文稿运行命令「Vocabulary Lab: 修复当前文稿中显示的词汇块标识」。命令只调整段末标识后的空白，并要求同段有匹配的词条链接。打开或导入文稿不会触发修复。源码模式仍可看到用于返回原文的块 ID。
 
