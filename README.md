@@ -4,6 +4,8 @@
 
 Vocabulary Lab is an **Obsidian plugin for learning English while reading**. Save a word or phrase with its original sentence, group examples by meaning, and jump back to the paragraph where you found it. Search your vocabulary across notes or collect words in a basket to review later. The interface is in Chinese. Tested on Windows and Android.
 
+**[What’s new in 0.19.10](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.10)** · The basket follows the mobile navigation bar. Review and edit drafts directly in the right sidebar.
+
 ## Installation
 
 Requires Obsidian 1.14.4 or later. Open the [community listing](https://community.obsidian.md/plugins/vocabulary-lab) and select **Add to Obsidian**, or go to **Settings → Community plugins → Browse** and search for **Vocabulary Lab**. Select **Install**, then **Enable**.
@@ -48,6 +50,8 @@ You can choose a JSON style file outside the vault. Clicking **复制** in the s
 **Obsidian 1.14.4+** · Windows / Android · 中文界面 · 作者 [Canomo](https://github.com/canomo-code)
 
 Vocabulary Lab 是一款用于英文精读和听力文稿学习的 **[Obsidian](https://obsidian.md/) 第三方插件**。在 Markdown 笔记中选中单词或短语，保存原句、词义和出处。再次读到这个词时，悬停或轻点链接，就能看到它在这句话里的意思。
+
+**[0.19.10 更新说明](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.10)** · 原生移动界面的词篓随导航栏收起和恢复。打开右侧栏的「词汇助手」，即可在侧栏内查看和连续编辑草稿。
 
 手动收录、编辑、搜索和回看都可以离线使用。需要自动查词时，再接入自己的 AI 服务。
 
