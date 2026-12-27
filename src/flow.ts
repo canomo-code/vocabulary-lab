@@ -1,3 +1,6 @@
+import { shell, usableHeader } from './layout'
+import { basketIcon } from './basket-icon'
+import { basketMode, basketTarget, floatBasket } from './mobile-basket'
 import { quickKeys, renderQuick } from './quick-fields'
 import { positionCard } from './card-position'
 import { bindForm } from './form-ui'
@@ -64,6 +67,7 @@ export class Flow {
   running = new Map<string, AbortController>()
   menu?: HTMLElement
   badge?: HTMLElement
+  private removeFloat?: () => void
   active?: Modal
   private saveNotice?: { hide: () => void }
   private entryEditor?: Modal
@@ -126,7 +130,15 @@ export class Flow {
         this.badges()
       }),
     )
+    {
+      const observer = new MutationObserver(() => this.badges())
+      observer.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] })
+      this.l.register(() => observer.disconnect())
+      this.l.registerDomEvent(window, 'resize', () => this.badges())
+    }
     this.l.register(() => {
+      this.sizeObserver?.disconnect()
+      this.removeFloat?.()
       this.stop()
       this.badge?.remove()
       this.hide()
@@ -162,20 +174,59 @@ export class Flow {
     this.refreshBasket?.()
     this.badges()
   }
+  private sizeObserver?: ResizeObserver
+  private observedHeader?: HTMLElement
+  private pane?: HTMLElement
+  refreshAssistant?: () => void
   badges() {
+    this.refreshAssistant?.()
     const view = this.l.current()
-    const actions = this.l.ok(view)
+    const valid = this.l.ok(view)
+    const actions = valid
       ? view.containerEl.querySelector<HTMLElement>('.view-header .view-actions')
       : null
-    if (!actions) {
+    const count = valid ? this.drafts.filter((d) => this.usable(d)).length : 0
+    const layout = shell(this.app.workspace)
+    const header = actions?.closest<HTMLElement>('.view-header') ?? undefined
+    if (this.observedHeader !== header) {
+      this.sizeObserver?.disconnect()
+      this.observedHeader = header
+      if (header) {
+        this.sizeObserver ??= new ResizeObserver(() => this.badges())
+        this.sizeObserver.observe(header)
+        if (actions) this.sizeObserver.observe(actions)
+      }
+    }
+    const native = layout === 'native'
+    const compact = valid && layout === 'dock' && count > 0 && !usableHeader(actions)
+    const target = compact
+      ? 'pane'
+      : basketTarget(native ? basketMode(this.app) : 'auto', count, native, !!actions)
+    const host = valid ? view.containerEl : null
+    if (
+      target === 'none' ||
+      !!this.removeFloat !== (target === 'float') ||
+      this.pane !== (compact ? host : undefined) ||
+      (this.badge && host && this.badge.ownerDocument !== host.ownerDocument)
+    ) {
+      this.pane = undefined
+      this.removeFloat?.()
+      this.removeFloat = undefined
       this.badge?.remove()
       this.badge = undefined
-      return
     }
-    // Keep the same native action mounted while the header retracts or the count changes.
-    const badge = (this.badge ??= this.createBasketAction(actions))
-    if (badge.parentElement !== actions) actions.prepend(badge)
-    const count = this.drafts.filter((d) => this.usable(d)).length
+    if (target === 'none') return
+    const badge = (this.badge ??= this.createBasketAction(
+      target === 'float' ? host!.ownerDocument.body : compact ? host! : actions!,
+    ))
+    if (target === 'float') {
+      this.removeFloat ??= floatBasket(badge)
+    } else if (compact) {
+      this.pane = host!
+      badge.addClass('vl-pane-basket')
+    } else if (actions && badge.parentElement !== actions) actions.prepend(badge)
+    if (target === 'float' || target === 'pane')
+      badge.inert = badge.ownerDocument.body.classList.contains('is-hidden-nav')
     if (badge.dataset.count === String(count)) return
     badge.dataset.count = String(count)
     badge.querySelector('.vl-badge-count')?.remove()
@@ -190,38 +241,35 @@ export class Flow {
     badge.setAttribute('aria-label', badge.title)
   }
   private createBasketAction(actions: HTMLElement) {
-    const badge = btn(actions, '', () => this.list(), 'vl-badge')
+    const badge = btn(
+      actions,
+      '',
+      () => {
+        // Native sidebars can retain Obsidian's activeWindow after a tap in the main WebView.
+        const doc = actions.ownerDocument
+        if (
+          shell(this.app.workspace) === 'native' &&
+          activeDocument !== doc &&
+          activeDocument.body.hasClass('is-sidebar-web-view')
+        ) {
+          doc.defaultView?.dispatchEvent(new Event('focus'))
+        }
+        this.list()
+      },
+      'vl-badge',
+    )
     badge.addClass('clickable-icon', 'view-action')
     actions.prepend(badge)
-    // A loose vocabulary card tucked into an open pocket, on Obsidian's 24px grid.
-    const icon = badge.createSvg('svg', {
-      cls: 'svg-icon',
-      attr: {
-        viewBox: '0 0 24 24',
-        width: '24',
-        height: '24',
-        fill: 'none',
-        stroke: 'currentColor',
-        'stroke-width': '2',
-        'stroke-linecap': 'round',
-        'stroke-linejoin': 'round',
-        'aria-hidden': 'true',
-      },
-    })
-    icon.createSvg('path', {
-      cls: 'vl-basket-card',
-      attr: {
-        d: 'M5 9 4.1 5.7a1.5 1.5 0 0 1 1.06-1.84l6.7-1.8a1.5 1.5 0 0 1 1.84 1.06L15.3 9',
-      },
-    })
-    icon.createSvg('path', {
-      attr: {
-        d: 'M3.8 9h16.4a1.3 1.3 0 0 1 1.28 1.52l-1.42 8.1A2.9 2.9 0 0 1 17.2 21H6.8a2.9 2.9 0 0 1-2.86-2.38l-1.42-8.1A1.3 1.3 0 0 1 3.8 9Z M9.5 13.5h5',
-      },
-    })
+    basketIcon(badge)
     return badge
   }
-  list() {
+  private openDraftModal(modal: Modal, sidebar?: Document) {
+    // Native sidebars can lose activeWindow when the previous modal closes.
+    if (sidebar && sidebar !== document && activeDocument !== sidebar)
+      sidebar.defaultView?.dispatchEvent(new Event('focus'))
+    modal.open()
+  }
+  list(sidebar?: Document) {
     this.saveNotice?.hide()
     this.l.reset()
     this.hide()
@@ -240,7 +288,7 @@ export class Flow {
           '连续编辑 · ' + items.length,
           () => {
             m.close()
-            this.edit(items[0], items.slice(1))
+            this.edit(items[0], items.slice(1), false, sidebar)
           },
           'mod-cta vl-review',
         )
@@ -297,7 +345,7 @@ export class Flow {
         '',
         () => {
           m.close()
-          this.edit(d)
+          this.edit(d, undefined, false, sidebar)
         },
         'vl-basket-row',
       )
@@ -332,7 +380,7 @@ export class Flow {
     m.onClose = () => {
       if (this.refreshBasket === update) this.refreshBasket = undefined
     }
-    m.open()
+    this.openDraftModal(m, sidebar)
   }
   remove(d: Draft) {
     this.running.get(d.id)?.abort()
@@ -669,7 +717,7 @@ export class Flow {
       if (!(e.target as Element).closest('button')) hide()
     })
   }
-  edit(d: Draft, remaining?: Draft[], auto = false) {
+  edit(d: Draft, remaining?: Draft[], auto = false, sidebar?: Document) {
     if (!this.usable(d)) return
     if (this.running.has(d.id)) {
       this.running.get(d.id)?.abort()
@@ -956,7 +1004,7 @@ export class Flow {
       if (!remaining?.length || !this.l.enabled) return
       const [head, ...tail] = remaining
       if (!this.usable(head) || !this.drafts.includes(head)) return false
-      this.edit(head, tail)
+      this.edit(head, tail, false, sidebar)
       return true
     }
     btn(actions, remaining ? '结束' : '取消', () => {
@@ -1034,7 +1082,7 @@ export class Flow {
       else if (!inline.childElementCount) save.click()
       return false
     })
-    m.open()
+    this.openDraftModal(m, sidebar)
     void refresh()
     if (auto) ai.click()
   }

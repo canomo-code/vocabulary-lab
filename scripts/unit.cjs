@@ -2,6 +2,8 @@ const { execFileSync } = require('node:child_process')
 const path = require('node:path')
 const cwd = require('./paths.cjs').root
 for (const test of [
+  'assistant-view.cjs',
+  'mobile-basket.cjs',
   'store-check.cjs',
   'appearance-check.cjs',
   'custom-check.cjs',

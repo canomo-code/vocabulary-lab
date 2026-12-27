@@ -2420,3 +2420,134 @@ body.is-mobile:has(.workspace-drawer-backdrop) :is(.vl-card, .vl-word-actions) {
 .vl-sample[data-vl-style='custom'][style*='--vl-example-size:'] > p {
   font-size: var(--vl-example-size);
 }
+
+/* Use Obsidian's navbar state and geometry, without a second scroll controller. */
+.vl-basket-area.vl-native-basket {
+  position: fixed;
+  z-index: 19;
+  pointer-events: none;
+  width: 46px;
+  height: 46px;
+  bottom: calc(12px + var(--navbar-height, 64px) + max(var(--vl-inset, 0px), var(--keyboard-height, 0px), var(--navbar-bottom-offset, var(--safe-area-inset-bottom, 0px))));
+  right: calc(16px + var(--safe-area-inset-right, 0px));
+}
+body.is-hidden-nav .vl-basket-area.vl-native-basket,
+body.is-hidden-nav .workspace-leaf-content > button.vl-badge.vl-pane-basket {
+  translate: 0 calc(var(--navbar-height, 64px) + var(--navbar-bottom-offset, 0px));
+  opacity: 0;
+  pointer-events: none;
+}
+body.is-hidden-nav .vl-basket-area.vl-native-basket > button.vl-badge {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vl-basket-area.vl-native-basket {
+    transition: none !important;
+  }
+}
+.vl-basket-area.vl-native-basket > button.vl-badge {
+  pointer-events: auto;
+  user-select: none;
+  -webkit-touch-callout: none;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  padding: 0;
+  overflow: visible;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: 0 2px 10px #0002;
+  opacity: .88;
+}
+.vl-basket-area.vl-native-basket > button.vl-badge:is(:active, :focus-visible) {
+  opacity: 1;
+  background: var(--background-secondary);
+}
+.vl-basket-area.vl-native-basket .vl-badge-count {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  min-width: 17px;
+  height: 17px;
+  box-shadow: 0 0 0 1px var(--background-primary);
+}
+
+.view-content.vl-assistant-body {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.view-content.vl-assistant-body > .vl-assistant {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  margin: auto 4px 4px;
+}
+.vl-assistant-body .vl-assistant > button.vl-assistant-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: fit-content;
+  max-width: 100%;
+  height: auto;
+  min-height: 54px;
+  gap: 9px;
+  padding: 10px 19px;
+  border: none;
+  border-radius: 999px;
+  background: var(--background-modifier-hover);
+  background: color-mix(in srgb, var(--interactive-accent) 17%, var(--background-secondary));
+  color: var(--text-accent);
+  color: color-mix(in srgb, var(--text-accent) 62%, var(--text-normal));
+  box-shadow: none;
+  font-size: var(--font-ui-medium);
+  font-weight: var(--font-medium);
+  white-space: normal;
+}
+.vl-assistant-body .vl-assistant > button.vl-assistant-row:active {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+.vl-assistant-body .vl-assistant-icon {
+  display: flex;
+  flex: none;
+  --icon-size: 21px;
+}
+.vl-assistant-body .vl-assistant-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  border-radius: 999px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  font-size: var(--font-ui-small);
+  background: var(--background-modifier-hover);
+}
+.vl-assistant-body .vl-assistant-row[data-count="0"] .vl-basket-card {
+  display: none;
+}
+
+.workspace-leaf-content > button.vl-badge.vl-pane-basket {
+  position: absolute;
+  right: 18px;
+  bottom: 22px;
+  z-index: 12;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  box-shadow: var(--shadow-s);
+  border: 1px solid var(--background-modifier-border);
+  overflow: visible;
+}
+.vl-pane-basket .vl-badge-count {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+}

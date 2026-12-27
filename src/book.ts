@@ -1,6 +1,6 @@
 import { layoutFields, senseHosts } from './field-layout'
 import { bookSearch, searchRows } from './book-search'
-import { MarkdownView, Notice, TFile, TFolder } from 'obsidian'
+import { MarkdownView, Notice, TFile, TFolder, type WorkspaceLeaf } from 'obsidian'
 import type Lab from './main'
 import { valid } from './core'
 import { entryHeader, localDateText, type Entry } from './store'
@@ -113,7 +113,7 @@ export class Book {
     return { file, path: file?.path ?? paths[0] }
   }
   private opening = false
-  async open() {
+  async open(target?: WorkspaceLeaf) {
     if (this.opening) return false
     const dest = this.destination()
     if (!dest) {
@@ -125,7 +125,7 @@ export class Book {
       const { vault, workspace } = this.l.app
       const file = dest.file ?? (await vault.create(dest.path, '# 词汇书\n'))
       if (!this.l.enabled || this.destination()?.path !== file.path) return false
-      await workspace.getLeaf().openFile(file, { state: { mode: 'preview' } })
+      await (target ?? workspace.getLeaf()).openFile(file, { state: { mode: 'preview' } })
       if (this.l.enabled) this.sync()
       return true
     } catch {

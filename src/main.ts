@@ -1,3 +1,6 @@
+import { shell } from './layout'
+import { registerAssistant } from './assistant-view'
+import { basketMode, saveBasketMode } from './mobile-basket'
 import { quickSettings } from './quick-fields'
 import { readingBounds } from './card-position'
 import { presets } from './presets'
@@ -82,6 +85,7 @@ export default class Lab extends Plugin {
     this.flow = new Flow(this)
     this.appearance = new Appearance(this)
     this.book = new Book(this)
+    registerAssistant(this, () => shell(this.app.workspace) === 'native')
     this.addSettingTab(new Panel(this))
     this.registerMarkdownPostProcessor((el, ctx) => {
       // A rendered section can outlive a rename, move or change of scope.
@@ -587,6 +591,19 @@ class Panel extends PluginSettingTab {
           void save()
         }),
     )
+    if (shell(l.app.workspace) === 'native')
+      new Setting(el)
+        .setName('悬浮词篓显示方式')
+        .setDesc('有草稿时固定在右下角，跟随导航栏收起和恢复。仅在本机生效。')
+        .addDropdown((t) =>
+          t
+            .addOptions({ auto: '跟随导航栏', hidden: '隐藏' })
+            .setValue(basketMode(l.app) === 'hidden' ? 'hidden' : 'auto')
+            .onChange((v) => {
+              saveBasketMode(l.app, v)
+              l.flow.badges()
+            }),
+        )
     new Setting(el).setName('查词').setHeading()
     if (Platform.isMobile)
       new Setting(el)
