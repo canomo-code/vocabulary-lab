@@ -1,7 +1,7 @@
 {
   "id": "vocabulary-lab",
   "name": "Vocabulary Lab",
-  "version": "0.19.10",
+  "version": "0.19.13",
   "minAppVersion": "1.14.4",
   "description": "Collect English words and phrases in Markdown notes, review their original context, and search your vocabulary with optional AI definitions.",
   "author": "Canomo",

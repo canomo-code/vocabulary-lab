@@ -2,30 +2,25 @@ import { WorkspaceMobileDrawer, type Workspace } from 'obsidian'
 
 export type Shell = 'native' | 'drawer' | 'dock'
 
-export function classify(
-  drawer: boolean,
-  separate: boolean,
-  bottomBar: boolean,
-  chrome: boolean,
-  inset: boolean,
-): Shell {
-  if (separate || (bottomBar && (drawer || chrome)) || (chrome && inset)) return 'native'
-  return drawer ? 'drawer' : 'dock'
-}
-
 export function shell(ws: Workspace): Shell {
   const right = ws.rightSplit
   const root = ws.containerEl.ownerDocument
   // A separate sidebar document is distinct from a detached editor window.
   const side = (right as { containerEl?: HTMLElement })?.containerEl
   const separate = !!side && side.ownerDocument !== root && !!side.ownerDocument.defaultView
-  return classify(
-    typeof WorkspaceMobileDrawer === 'function' && right instanceof WorkspaceMobileDrawer,
-    separate,
-    !!side?.classList.contains('has-native-bottom-bar'),
-    root.body.classList.contains('has-native-chrome'),
-    !!root.body.style.getPropertyValue('--native-header-actions-width'),
+  const drawer =
+    typeof WorkspaceMobileDrawer === 'function' && right instanceof WorkspaceMobileDrawer
+  // On Android the drawer flag and action width survive disabling native UI.
+  // The main document owns the current chrome, even while sidebars are moving.
+  if (
+    root.body.classList.contains('has-native-chrome') &&
+    (drawer ||
+      separate ||
+      side?.classList.contains('has-native-bottom-bar') ||
+      root.body.style.getPropertyValue('--native-header-actions-width'))
   )
+    return 'native'
+  return drawer ? 'drawer' : 'dock'
 }
 
 export function usableHeader(actions: HTMLElement | null) {

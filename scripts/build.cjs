@@ -6,7 +6,7 @@ fs.mkdirSync(out, { recursive: true })
 require('esbuild').buildSync({
   entryPoints: ['src/main.ts'],
   bundle: true,
-  external: ['obsidian'],
+  external: ['obsidian', '@codemirror/view'],
   format: 'cjs',
   target: 'es2020',
   define: { INSTALL_BUILD: 'true' },

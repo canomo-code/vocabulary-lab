@@ -1,3 +1,5 @@
+import { LinkColor } from './link-color'
+import { wordLinks } from './word-links'
 import { shell } from './layout'
 import { registerAssistant } from './assistant-view'
 import { basketMode, saveBasketMode } from './mobile-basket'
@@ -52,6 +54,7 @@ export default class Lab extends Plugin {
   last?: Pick
   version = 0
 
+  linkColor!: LinkColor
   book!: Book
   flow!: Flow
   appearance!: Appearance
@@ -86,6 +89,8 @@ export default class Lab extends Plugin {
     this.appearance = new Appearance(this)
     this.book = new Book(this)
     registerAssistant(this, () => shell(this.app.workspace) === 'native')
+    this.linkColor = new LinkColor(this)
+    this.registerEditorExtension(wordLinks)
     this.addSettingTab(new Panel(this))
     this.registerMarkdownPostProcessor((el, ctx) => {
       // A rendered section can outlive a rename, move or change of scope.
@@ -721,6 +726,7 @@ class Panel extends PluginSettingTab {
     }
     drawFields()
     new Setting(el).setName('阅读外观').setHeading()
+    l.linkColor.settings(el)
     l.appearance.settings(el)
     const refreshCardFields = l.flow.cardSettings(el)
     update()

@@ -44,10 +44,15 @@ root.body.classList.clear()
 ws.rightSplit = Object.assign(new Drawer(), { containerEl: side })
 assert.equal(shell(ws), 'drawer')
 side.classList.add('has-native-bottom-bar')
+root.body.style.getPropertyValue = () => '96px'
+assert.equal(shell(ws), 'drawer')
+root.body.classList.add('has-native-chrome')
 assert.equal(shell(ws), 'native')
 side.classList.clear()
 side.ownerDocument = { defaultView: {} }
 assert.equal(shell(ws), 'native')
+root.body.classList.clear()
+assert.equal(shell(ws), 'drawer')
 const ownerDocument = { defaultView: { getComputedStyle: (el) => el.style } }
 const header = {
   getClientRects: () => [1],

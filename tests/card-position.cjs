@@ -85,7 +85,9 @@ api.positionCard(
   true,
   element(rect(24, 268, 325, 516)),
 )
-assert.equal(compactCard.style.bottom, '640px')
-assert.equal(compactCard.style.maxHeight, '168px')
+// Neither paragraph edge fits the summary. Use the space below the selected line.
+assert.equal(parseFloat(compactCard.style.maxHeight), 275)
+assert.equal(parseFloat(compactCard.style.top), 415)
+assert.equal(compactCard.style.width, '338px')
 delete global.getComputedStyle
 console.log('PASS: raised mobile navigation, header and compact long paragraph')

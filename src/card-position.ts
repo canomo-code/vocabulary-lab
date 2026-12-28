@@ -24,7 +24,20 @@ export function readingBounds(pane: HTMLElement, mobile: boolean) {
     const keyboard = parseFloat(style?.getPropertyValue('--keyboard-height') || '') || 0
     // The view header retracts on scroll, but the Android status bar remains.
     top = Math.max(top, parseFloat(style?.getPropertyValue('--safe-area-inset-top') || '') || 32)
-    bottom = Math.min(bottom, innerHeight - Math.max(96, keyboard))
+    const nav = parseFloat(style?.getPropertyValue('--navbar-height') || '') || 52
+    const safe = parseFloat(style?.getPropertyValue('--safe-area-inset-bottom') || '') || 44
+    // Native navigation has no DOM rectangle. Its offset may be a CSS calc()
+    // or max() expression, so let the host document resolve it in pixels.
+    let reserved = nav + safe
+    if (style?.getPropertyValue('--navbar-bottom-offset')) {
+      const probe = doc.createElement('div')
+      probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none'
+      probe.style.height = 'calc(var(--navbar-height, 52px) + var(--navbar-bottom-offset))'
+      doc.body.appendChild(probe)
+      reserved = probe.getBoundingClientRect().height || reserved
+      probe.remove()
+    }
+    bottom = Math.min(bottom, innerHeight - Math.max(reserved, keyboard))
   }
   return { top: top + gap, bottom: bottom - gap }
 }
@@ -46,7 +59,7 @@ export function positionCard(
   const right = Math.min(x0 + (viewport?.width ?? innerWidth), bounds.right) - gap
   const { top, bottom } = readingBounds(pane, mobile)
   const height = Math.max(0, bottom - top)
-  const width = clamp(right - left, 0, 355)
+  const width = clamp(right - left, 0, mobile ? 440 : 355)
   const style = card.style
   style.width = width + 'px'
   style.top = style.bottom = ''
@@ -95,7 +108,10 @@ export function positionCard(
   const minSummary = (footer?.offsetHeight ?? 0) + 88
   const outside = edges(block)
     .filter(
-      (p) => p.room >= Math.min(desired, minSummary) && p.distance >= 0 && p.distance <= nearby,
+      (p) =>
+        p.room >= (mobile ? desired : Math.min(desired, minSummary)) &&
+        p.distance >= 0 &&
+        p.distance <= nearby,
     )
     .sort(
       (a, b) =>

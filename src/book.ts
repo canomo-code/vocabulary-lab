@@ -1,6 +1,7 @@
+import { bookNavigation } from './book-navigation'
 import { layoutFields, senseHosts } from './field-layout'
 import { bookSearch, searchRows } from './book-search'
-import { MarkdownView, Notice, TFile, TFolder, type WorkspaceLeaf } from 'obsidian'
+import { MarkdownView, Notice, Platform, TFile, TFolder, type WorkspaceLeaf } from 'obsidian'
 import type Lab from './main'
 import { valid } from './core'
 import { entryHeader, localDateText, type Entry } from './store'
@@ -9,6 +10,8 @@ type Segment = { start: number; end: number; height: number; estimated?: boolean
 type Page = {
   files?: TFile[]
   chunks: Segment[]
+  chrome?: ResizeObserver
+  showNavigation?: () => void
   window?: IntersectionObserver
   path: string
   root: HTMLElement
@@ -125,7 +128,27 @@ export class Book {
       const { vault, workspace } = this.l.app
       const file = dest.file ?? (await vault.create(dest.path, '# 词汇书\n'))
       if (!this.l.enabled || this.destination()?.path !== file.path) return false
-      await (target ?? workspace.getLeaf()).openFile(file, { state: { mode: 'preview' } })
+      // Commands can originate in a sidebar, an empty tab or an editor.
+      // Reuse a book in the main workspace without navigating a pinned note.
+      const main = target ?? workspace.getMostRecentLeaf(workspace.rootSplit)
+      const existing = workspace
+        .getLeavesOfType('markdown')
+        .find(
+          (leaf) =>
+            leaf.getRoot() === workspace.rootSplit && leaf.getViewState().state?.file === file.path,
+        )
+      if (Platform.isMobile) {
+        workspace.leftSplit.collapse()
+        workspace.rightSplit.collapse()
+        if (activeDocument !== document && activeDocument.body.hasClass('is-sidebar-web-view'))
+          window.dispatchEvent(new Event('focus'))
+      }
+      const leaf =
+        existing ?? (main && !main.getViewState().pinned ? main : workspace.getLeaf(!!main))
+      if (!existing || existing.getViewState().state?.mode !== 'preview')
+        await leaf.openFile(file, { state: { mode: 'preview' } })
+      await workspace.revealLeaf(leaf)
+      workspace.setActiveLeaf(leaf, { focus: true })
       if (this.l.enabled) this.sync()
       return true
     } catch {
@@ -191,6 +214,8 @@ export class Book {
   close(v: MarkdownView) {
     const page = this.pages.get(v)
     if (!page) return
+    page.showNavigation?.()
+    page.chrome?.disconnect()
     page.window?.disconnect()
     if (page.chunks.length) {
       for (const box of page.root.querySelectorAll<HTMLElement>('[data-segment]')) {
@@ -241,6 +266,25 @@ export class Book {
         root.dataset.folder = l.cfg.folder
         const page: Page = { path, root, count: 0, chunks: [] }
         this.pages.set(v, page)
+        if (Platform.isMobile) {
+          const header = v.containerEl.querySelector<HTMLElement>('.view-header')
+          if (header) {
+            // Older shells reserve space above the pane. Only subtract overlap.
+            const measure = () => {
+              if (!root.isConnected || !v.contentEl.clientHeight) return
+              // A retracted header is translated off screen, not resized.
+              if (root.ownerDocument.body.classList.contains('is-hidden-nav')) return
+              const bar = header.getBoundingClientRect()
+              if (!bar.height) return root.style.removeProperty('--vl-header-overlap')
+              const overlap = Math.max(0, bar.bottom - v.contentEl.getBoundingClientRect().top)
+              root.style.setProperty('--vl-header-overlap', overlap + 'px')
+            }
+            page.chrome = new ResizeObserver(measure)
+            page.chrome.observe(header)
+            page.chrome.observe(v.contentEl)
+            measure()
+          }
+        }
         if (v.getMode() !== 'preview') {
           const state = leaf.getViewState()
           void leaf.setViewState({ ...state, state: { ...state.state, mode: 'preview' } })
@@ -252,6 +296,7 @@ export class Book {
         continue
       }
       v.contentEl.toggleClass('vl-reading-book', v.getMode() === 'preview')
+      if (v !== l.current() || v.getMode() !== 'preview') this.pages.get(v)?.showNavigation?.()
     }
     for (const view of this.pages.keys()) if (!live.has(view)) this.close(view)
   }
@@ -265,16 +310,23 @@ export class Book {
     const toolbar = wrap.createDiv('vl-book-tools')
     const head = toolbar.createDiv('vl-book-head')
     head.createEl('h1', { text: '词汇书' })
+    root.setAttribute('aria-label', '词汇书')
+    root.setAttribute('role', 'region')
     const total = head.createSpan({ cls: 'vl-book-total' })
     // Only reveal on a short reverse scroll. Layout compensation and search
     // jumps update the reference position without changing the reading direction.
     let reference = 0
     let visible = true
+    const navigation = Platform.isMobile ? bookNavigation(l.app, root.ownerDocument.body) : null
     const reveal = (show: boolean) => {
+      if (show) navigation?.(true)
+      else if (navigation && current() && l.current() === v && v.getMode() === 'preview')
+        navigation(false)
       if (visible === show) return
       visible = show
       toolbar.toggleClass('is-retracted', !show)
     }
+    if (navigation) page.showNavigation = () => reveal(true)
     const rememberPosition = () => {
       reference = Math.max(0, root.scrollTop)
     }
@@ -551,7 +603,7 @@ export class Book {
           reveal(true)
         else if (Math.abs(top - reference) < 6) return
         else if (top < reference) reveal(true)
-        else if (visible && top >= toolbar.offsetHeight) reveal(false)
+        else if (top >= toolbar.offsetHeight) reveal(false)
         reference = top
       },
       { passive: true },
@@ -593,10 +645,13 @@ export class Book {
     })
     l.appearance.apply(el)
     const meta = el.createDiv('vl-collected')
-    meta.createSpan({ text: '第 ' + (index + 1) + ' 词' })
+    meta.createSpan({
+      text: String(index + 1).padStart(2, '0'),
+      attr: { 'aria-label': '第 ' + (index + 1) + ' 词' },
+    })
     meta.createEl('time', {
-      text: '首次收录 ' + localDateText(e.collectedAt),
-      attr: { datetime: new Date(e.collectedAt).toISOString() },
+      text: localDateText(e.collectedAt),
+      attr: { datetime: new Date(e.collectedAt).toISOString(), title: '首次收录时间' },
     })
     const h = el.createDiv('el-h1').createEl('h1')
     h.createEl('a', { text: e.lemma, href: '#' }).onclick = (ev) => {
