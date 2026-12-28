@@ -30,12 +30,12 @@ export function readingBounds(pane: HTMLElement, mobile: boolean) {
     // or max() expression, so let the host document resolve it in pixels.
     let reserved = nav + safe
     if (style?.getPropertyValue('--navbar-bottom-offset')) {
-      const probe = doc.createElement('div')
-      probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none'
-      probe.style.height = 'calc(var(--navbar-height, 52px) + var(--navbar-bottom-offset))'
-      doc.body.appendChild(probe)
-      reserved = probe.getBoundingClientRect().height || reserved
-      probe.remove()
+      const probe = doc.body.createDiv('vl-navbar-probe')
+      try {
+        reserved = probe.getBoundingClientRect().height || reserved
+      } finally {
+        probe.remove()
+      }
     }
     bottom = Math.min(bottom, innerHeight - Math.max(reserved, keyboard))
   }

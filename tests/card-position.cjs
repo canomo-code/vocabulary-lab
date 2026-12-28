@@ -89,5 +89,25 @@ api.positionCard(
 assert.equal(parseFloat(compactCard.style.maxHeight), 275)
 assert.equal(parseFloat(compactCard.style.top), 415)
 assert.equal(compactCard.style.width, '338px')
+
+// Native navigation has no visible toolbar. The host resolves CSS expressions.
+mobileView.ownerDocument.querySelectorAll = () => []
+const props = { '--navbar-bottom-offset': 'max(12px, 10vh)' }
+global.getComputedStyle = () => ({ getPropertyValue: (key) => props[key] || '' })
+let measured = 152
+let removed = 0
+mobileView.ownerDocument.body.createDiv = (cls) => {
+  assert.equal(cls, 'vl-navbar-probe')
+  return {
+    getBoundingClientRect: () => ({ height: measured }),
+    remove: () => removed++,
+  }
+}
+assert.equal(api.readingBounds(mobileView, true).bottom, 740)
+measured = 0
+assert.equal(api.readingBounds(mobileView, true).bottom, 784)
+props['--keyboard-height'] = '320px'
+assert.equal(api.readingBounds(mobileView, true).bottom, 572)
+assert.equal(removed, 3)
 delete global.getComputedStyle
 console.log('PASS: raised mobile navigation, header and compact long paragraph')

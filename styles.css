@@ -1,3 +1,10 @@
+.vl-navbar-probe {
+  position: fixed;
+  visibility: hidden;
+  pointer-events: none;
+  height: calc(var(--navbar-height, 52px) + var(--navbar-bottom-offset));
+}
+
 .vl-form {
   display: flex;
   flex-direction: column;
