@@ -1,4 +1,4 @@
-import { shell, usableHeader } from './layout'
+import { shell } from './layout'
 import { basketIcon } from './basket-icon'
 import { basketMode, basketTarget, floatBasket } from './mobile-basket'
 import { quickKeys, renderQuick } from './quick-fields'
@@ -187,7 +187,7 @@ export class Flow {
       : null
     const count = valid ? this.drafts.filter((d) => this.usable(d)).length : 0
     const layout = shell(this.app.workspace)
-    const header = actions?.closest<HTMLElement>('.view-header') ?? undefined
+    const header = layout === 'dock' ? actions?.closest<HTMLElement>('.view-header') ?? undefined : undefined
     if (this.observedHeader !== header) {
       this.sizeObserver?.disconnect()
       this.observedHeader = header
@@ -197,11 +197,13 @@ export class Flow {
         if (actions) this.sizeObserver.observe(actions)
       }
     }
-    const native = layout === 'native'
-    const compact = valid && layout === 'dock' && count > 0 && !usableHeader(actions)
-    const target = compact
-      ? 'pane'
-      : basketTarget(native ? basketMode(this.app) : 'auto', count, native, !!actions)
+    const target = basketTarget(
+      layout === 'native' ? basketMode(this.app) : 'auto',
+      count,
+      layout,
+      actions,
+    )
+    const compact = target === 'pane'
     const host = valid ? view.containerEl : null
     if (
       target === 'none' ||
@@ -245,15 +247,11 @@ export class Flow {
       actions,
       '',
       () => {
-        // Native sidebars can retain Obsidian's activeWindow after a tap in the main WebView.
-        const doc = actions.ownerDocument
-        if (
-          shell(this.app.workspace) === 'native' &&
-          activeDocument !== doc &&
-          activeDocument.body.hasClass('is-sidebar-web-view')
-        ) {
+        // A sidebar WebView can retain focus even after native UI has been disabled.
+        // Modal chooses its document at construction, so restore the button's owner first.
+        const doc = badge.ownerDocument
+        if (activeDocument !== doc && activeDocument.body.hasClass('is-sidebar-web-view'))
           doc.defaultView?.dispatchEvent(new Event('focus'))
-        }
         this.list()
       },
       'vl-badge',

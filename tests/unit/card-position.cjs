@@ -8,7 +8,7 @@ Function(
   'window',
   'innerHeight',
   'innerWidth',
-  ts.transpile(fs.readFileSync(require.resolve('../src/card-position.ts'), 'utf8'), {
+  ts.transpile(fs.readFileSync(require.resolve('../../src/card-position.ts'), 'utf8'), {
     module: ts.ModuleKind.CommonJS,
     target: ts.ScriptTarget.ES2020,
   }),

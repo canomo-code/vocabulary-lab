@@ -1,11 +1,19 @@
 import { App } from 'obsidian'
+import { usableHeader, type Shell } from './layout'
 
 export type BasketMode = 'auto' | 'float' | 'hidden'
 const modeKey = 'vl-basket-mode'
 
-export function basketTarget(mode: BasketMode, count: number, native: boolean, header: boolean) {
-  if (!native) return header ? 'header' : 'none'
-  return count && mode !== 'hidden' ? 'float' : 'none'
+export function basketTarget(
+  mode: BasketMode,
+  count: number,
+  layout: Shell,
+  actions: HTMLElement | null,
+) {
+  if (layout === 'native') return count && mode !== 'hidden' ? 'float' : 'none'
+  // Mobile navigation fades the header without changing its dimensions or its owner.
+  if (layout === 'dock' && count && !usableHeader(actions)) return 'pane'
+  return actions ? 'header' : 'none'
 }
 
 export function basketMode(app: App): BasketMode {

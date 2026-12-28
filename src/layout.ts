@@ -1,26 +1,14 @@
-import { WorkspaceMobileDrawer, type Workspace } from 'obsidian'
+import { Platform, type Workspace } from 'obsidian'
 
 export type Shell = 'native' | 'drawer' | 'dock'
 
 export function shell(ws: Workspace): Shell {
-  const right = ws.rightSplit
-  const root = ws.containerEl.ownerDocument
-  // A separate sidebar document is distinct from a detached editor window.
-  const side = (right as { containerEl?: HTMLElement })?.containerEl
-  const separate = !!side && side.ownerDocument !== root && !!side.ownerDocument.defaultView
-  const drawer =
-    typeof WorkspaceMobileDrawer === 'function' && right instanceof WorkspaceMobileDrawer
-  // On Android the drawer flag and action width survive disabling native UI.
-  // The main document owns the current chrome, even while sidebars are moving.
-  if (
-    root.body.classList.contains('has-native-chrome') &&
-    (drawer ||
-      separate ||
-      side?.classList.contains('has-native-bottom-bar') ||
-      root.body.style.getPropertyValue('--native-header-actions-width'))
-  )
-    return 'native'
-  return drawer ? 'drawer' : 'dock'
+  // WorkspaceMobileDrawer is declared in the typings but absent at runtime on Android 1.16.2.
+  // Only the main workspace owns the chrome. Sidebar markers can outlive a mode switch.
+  if (!Platform.isMobile) return 'dock'
+  return ws.containerEl.ownerDocument.body.classList.contains('has-native-chrome')
+    ? 'native'
+    : 'drawer'
 }
 
 export function usableHeader(actions: HTMLElement | null) {

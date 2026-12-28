@@ -10,11 +10,10 @@ for (const test of [
   'custom-check.cjs',
   'lookup-check.cjs',
   'card-check.cjs',
+  'card-position.cjs',
 ]) {
   execFileSync(process.execPath, [path.join(__dirname, '../tests/unit', test)], {
     cwd,
     stdio: 'inherit',
   })
 }
-
-execFileSync(process.execPath, ['tests/card-position.cjs'], { cwd, stdio: 'inherit' })

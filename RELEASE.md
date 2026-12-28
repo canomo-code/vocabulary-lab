@@ -1,17 +1,17 @@
-## 0.19.14 · 移动端释义卡定位维护更新
+## 0.19.15 · 修复移动端词篓位置和弹窗焦点
 
-修复了 Obsidian 社区检查在 0.19.13 中报告的两处直接样式赋值错误。移动端释义卡现在通过 Obsidian 的 `createDiv` 创建临时元素，由 CSS 类测量底部导航栏占用的空间。测量结束后即移除该元素。
+在 Android 版 Obsidian 1.16.2 中，关闭「原生界面」后，词篓现在会跟随标题栏一起收起和恢复，避免在滚动后停留在右下角。开启「原生界面」时，有草稿的词篓仍按本机设置悬浮显示。
 
-卡片避让导航栏和键盘的规则保持不变。新增回归测试覆盖导航栏高度测量、测量值为零时的回退、键盘避让和临时元素清理。
+修复了切换界面后点按词篓，草稿列表可能在隐藏的侧栏中打开的问题。桌面端保留原有行为，隐藏标题栏后可从窗格右下角打开草稿，恢复标题栏后入口随之归位。
 
 支持 Obsidian 1.14.4 及以上版本，无需迁移笔记或更改设置。手动更新时请同时替换 `main.js`、`manifest.json` 和 `styles.css`，保留 `data.json`。
 
-[下载安装包 / Download ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.14/downloads/vocabulary-lab-0.19.14.zip) · [SHA-256](https://github.com/canomo-code/vocabulary-lab/blob/0.19.14/downloads/SHA256SUMS.txt) · [使用说明 / README](https://github.com/canomo-code/vocabulary-lab/tree/0.19.14#readme)
+[下载安装包 / Download ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.15/downloads/vocabulary-lab-0.19.15.zip) · [SHA-256](https://github.com/canomo-code/vocabulary-lab/blob/0.19.15/downloads/SHA256SUMS.txt) · [使用说明 / README](https://github.com/canomo-code/vocabulary-lab/tree/0.19.15#readme)
 
-## 0.19.14 · Mobile definition card maintenance
+## 0.19.15 · Mobile basket placement and focus fixes
 
-This patch addresses both direct style assignments flagged by the Obsidian community review of 0.19.13. Mobile definition cards now use Obsidian’s `createDiv` helper and a CSS class to measure the space reserved for the bottom navigation bar. The temporary element is removed after measurement.
+With the native interface turned off in Obsidian 1.16.2 for Android, the basket now hides and returns with the title bar. It no longer gets stuck in the bottom-right corner after scrolling. With the native interface enabled, the floating basket still follows your device settings when you have drafts.
 
-Card placement still accounts for the navigation bar and keyboard. New regression tests cover the measured height, the fallback for a zero reading, keyboard clearance, and cleanup.
+Fixed a focus issue that could open the draft list in a hidden sidebar after switching interfaces. On desktop, hiding the title bar still moves the basket to the bottom-right corner of the pane when you have drafts. Restoring the title bar brings the basket back.
 
 Requires Obsidian 1.14.4 or later. No note migration or settings changes are needed. For manual updates, replace `main.js`, `manifest.json`, and `styles.css` together and keep `data.json`.
