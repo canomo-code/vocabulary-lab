@@ -43,6 +43,23 @@ assert.equal(
 )
 assert.equal(locate('A willow. ^src-abc  ', 0, 2, 'willow', 'A willow. ^src-abc  ').col, 2)
 assert.equal(locate('A willow.', 0, 2, 'willow').col, 2)
+for (const label of ['*River News*', '**River News**', 'River *News*', '_River News_']) {
+  const link = '[' + label + '](https://example.org/paper)'
+  const source = 'willow near ' + link + ' and willow. ^existing-id'
+  const visible = 'willow near River News and willow.'
+  for (const row of [0, -1]) {
+    for (const col of [0, visible.lastIndexOf('willow')]) {
+      const hit = locate(source, row, col, 'willow', visible)
+      assert.equal(hit.col, col ? source.lastIndexOf('willow') : 0)
+      assert.equal(hit.sentence, visible)
+    }
+    assert.equal(locate(source, row, visible.indexOf('News'), 'News', visible), undefined)
+  }
+  assert.equal(locate(source, 0, source.indexOf('News'), 'News'), undefined)
+  assert.equal(locate(source, 0, 0, 'willow', visible.replace('News', 'Bird')), undefined)
+  assert.equal(locate(link + ' willow.', 0, 11, 'willow', 'River News willow.').col, link.length + 1)
+}
+assert.equal(locate('    [[note|River]] willow.', 0, 19, 'willow'), undefined)
 console.log(
   'PASS: multiline reading, indentation, hard breaks, links, stale and ambiguous fallback',
 )

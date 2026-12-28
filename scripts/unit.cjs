@@ -6,6 +6,7 @@ for (const test of [
   'mobile-basket.cjs',
   'book-navigation.cjs',
   'store-check.cjs',
+  'selection-check.cjs',
   'appearance-check.cjs',
   'custom-check.cjs',
   'lookup-check.cjs',

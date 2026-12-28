@@ -1,10 +1,10 @@
 # Vocabulary Lab
 
-[Install from Obsidian](https://community.obsidian.md/plugins/vocabulary-lab) · [中文说明](#中文说明) · [Download 0.19.15](https://github.com/canomo-code/vocabulary-lab/raw/0.19.15/downloads/vocabulary-lab-0.19.15.zip) · [Report an issue](https://github.com/canomo-code/vocabulary-lab/issues)
+[Install from Obsidian](https://community.obsidian.md/plugins/vocabulary-lab) · [中文说明](#中文说明) · [Download 0.19.17](https://github.com/canomo-code/vocabulary-lab/raw/0.19.17/downloads/vocabulary-lab-0.19.17.zip) · [Report an issue](https://github.com/canomo-code/vocabulary-lab/issues)
 
 Vocabulary Lab is an **Obsidian plugin for learning English while reading**. Save a word or phrase with its original sentence, group examples by meaning, and jump back to the paragraph where you found it. Search your vocabulary across notes or collect words in a basket to review later. The interface is in Chinese. Tested on Windows and Android.
 
-**[What’s new in 0.19.15](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.15)** · On Android, the basket stays in the title bar when the native interface is off, and drafts open in the main view after switching interfaces.
+**[What’s new in 0.19.17](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.17)** · Look up words around formatted links and get specific guidance when a selection cannot be matched.
 
 ## Installation
 
@@ -14,7 +14,7 @@ To update, check for updates under **Community plugins** and select **Update** n
 
 ### Manual installation
 
-1. Download the [plugin ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.15/downloads/vocabulary-lab-0.19.15.zip) and extract the `vocabulary-lab` folder into `.obsidian/plugins/` inside your vault.
+1. Download the [plugin ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.17/downloads/vocabulary-lab-0.19.17.zip) and extract the `vocabulary-lab` folder into `.obsidian/plugins/` inside your vault.
 2. Check that `main.js`, `styles.css` and `manifest.json` are directly inside `.obsidian/plugins/vocabulary-lab/`.
 3. Restart Obsidian and enable Vocabulary Lab under **Settings → Community plugins**. When updating, keep your existing `data.json`.
 
@@ -51,13 +51,13 @@ You can choose a JSON style file outside the vault. Clicking **复制** in the s
 
 **在 Obsidian 里读英文、收生词，复习时回到第一次读到它的那句话。**
 
-[社区安装](https://community.obsidian.md/plugins/vocabulary-lab) · [下载 0.19.15 安装包](https://github.com/canomo-code/vocabulary-lab/raw/0.19.15/downloads/vocabulary-lab-0.19.15.zip) · [安装](#安装) · [第一次收词](#第一次收词) · [样式手册](docs/样式导入.md) · [反馈问题](https://github.com/canomo-code/vocabulary-lab/issues)
+[社区安装](https://community.obsidian.md/plugins/vocabulary-lab) · [下载 0.19.17 安装包](https://github.com/canomo-code/vocabulary-lab/raw/0.19.17/downloads/vocabulary-lab-0.19.17.zip) · [安装](#安装) · [第一次收词](#第一次收词) · [样式手册](docs/样式导入.md) · [反馈问题](https://github.com/canomo-code/vocabulary-lab/issues)
 
 **Obsidian 1.14.4+** · Windows / Android · 中文界面 · 作者 [Canomo](https://github.com/canomo-code)
 
 Vocabulary Lab 是一款用于英文精读和听力文稿学习的 **[Obsidian](https://obsidian.md/) 第三方插件**。在 Markdown 笔记中选中单词或短语，保存原句、词义和出处。再次读到这个词时，悬停或轻点链接，就能看到它在这句话里的意思。
 
-**[0.19.15 更新说明](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.15)** · Android 关闭原生界面后，词篓随标题栏收放。修复切换界面后草稿列表在隐藏侧栏打开的问题。
+**[0.19.17 更新说明](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.17)** · 修复含格式链接的段落查词失败，定位提示会说明原因和处理方法。
 
 手动收录、编辑、搜索和回看都可以离线使用。需要自动查词时，再接入自己的 AI 服务。
 
@@ -82,7 +82,7 @@ Vocabulary Lab 是一款用于英文精读和听力文稿学习的 **[Obsidian](
 
 ### 手动安装与更新
 
-1. 下载 [vocabulary-lab-0.19.15.zip](https://github.com/canomo-code/vocabulary-lab/raw/0.19.15/downloads/vocabulary-lab-0.19.15.zip)。GitHub 的 **Code → Download ZIP** 下载的是源码。
+1. 下载 [vocabulary-lab-0.19.17.zip](https://github.com/canomo-code/vocabulary-lab/raw/0.19.17/downloads/vocabulary-lab-0.19.17.zip)。GitHub 的 **Code → Download ZIP** 下载的是源码。
 2. 解压，把整个 `vocabulary-lab` 文件夹放进目标库的 `.obsidian/plugins/`。Android 文件管理器可能需要先开启「显示隐藏文件」。更改过 Obsidian 配置目录的用户请使用实际路径。
 3. 重新加载 Obsidian，在 **设置 → 第三方插件** 中启用 **Vocabulary Lab**。若插件未出现，请检查是否多套了一层同名目录。
 

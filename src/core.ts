@@ -66,109 +66,231 @@ export function filename(word: string, files: string[]) {
     ? '同名冲突'
     : name
 }
-export function projection(line: string) {
-  // Protect link destinations and labels from capture, while preserving
-  // visible labels and original offsets for the surrounding prose.
-  const links = new Map<number, { length: number; label: string }>()
-  line = line
-    .replace(/[ \t]+\^[A-Za-z0-9-]+[ \t]*$/, '')
-    .replace(/(?<!\\)\\$/, '')
-    .replace(
-      /(?<!!)(?:\[\[([^[\]|]+)(?:\|([^[\]|]+))?\]\]|\[([^[\]]+)\]\([^()\n]+\))/g,
-      (token, target, alias, label, offset) => {
-        links.set(offset, { length: token.length, label: label ?? alias ?? target })
-        return ' '.repeat(token.length)
-      },
-    )
-  if (/^\s*(?:[>|#]|[-*+] |\d+\. | {4})|[|[\]<>~\\]|!\(|\*\*\*|__|&\w+;/.test(line)) return
+type Projection = { visible: string; map: number[] }
+const entities: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: '\u00a0',
+  ndash: '–',
+  mdash: '—',
+  hellip: '…',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+  copy: '©',
+  reg: '®',
+  deg: '°',
+  times: '×',
+  plusmn: '±',
+  micro: 'µ',
+}
+function entityText(name: string) {
+  if (!name.startsWith('#'))
+    return Object.prototype.hasOwnProperty.call(entities, name) ? entities[name] : undefined
+  const n = /^#x/i.test(name) ? parseInt(name.slice(2), 16) : Number(name.slice(1))
+  if (n >= 32 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff)) return String.fromCodePoint(n)
+}
+
+// Keep DOM UTF-16 offsets. Only literal prose may become a Markdown link.
+// Parse link labels with the same inline rules, but never expose their offsets.
+function inline(text: string, label = false): Projection | string {
   const map: number[] = []
   let visible = ''
-  const append = (i: number) => {
-    const link = links.get(i)
-    if (link) {
-      visible += link.label
-      for (let j = 0; j < link.label.length; j++) map.push(-1)
-      return i + link.length
-    }
-    visible += line[i]
-    map.push(i)
-    return i + 1
+  const protectedText = (value: string) => {
+    visible += value
+    for (let j = 0; j < value.length; j++) map.push(-1)
   }
-  for (let i = 0; i < line.length; ) {
-    if (links.has(i)) {
-      i = append(i)
+  const stack: string[] = []
+  for (let i = 0; i < text.length; ) {
+    const c = text[i]
+    if (c === '[' && !label) {
+      const rest = text.slice(i)
+      const wiki = rest.match(/^\[\[([^[\]|]+)(?:\|([^[\]|]+))?\]\]/)
+      if (wiki) {
+        protectedText(wiki[2] ?? wiki[1])
+        i += wiki[0].length
+        continue
+      }
+      const link = rest.match(/^\[([^[\]]+)\]\((?:[^()\\\n]|\\.|\([^()\n]*\))+\)/)
+      if (!link) return '链接或方括号语法无法解析。请检查链接是否完整，或将正文单独放一段。'
+      const content = inline(link[1], true)
+      if (typeof content === 'string') return '链接文字中的格式无法解析。请简化链接文字后重试。'
+      protectedText(content.visible)
+      i += link[0].length
       continue
     }
-    const token = line.slice(i).match(/^(\x60\d{1,2}:\d\d(?::\d\d)?\x60|\*\*[^*]+\*\*|\*[^*]+\*)/)
-    if (token) {
-      const t = token[0],
-        k = t.startsWith('**') ? 2 : 1
-      for (let j = i + k; j < i + t.length - k; ) j = append(j)
-      i += t.length
-    } else {
-      if (line[i] === '*' || line[i] === '\x60') return
-      i = append(i)
+    if (c === '\x60') {
+      const code = text.slice(i).match(/^(\x60+)([^\x60]+)\1(?!\x60)/)
+      if (!code) return '行内代码的反引号未配对或格式不支持。请检查这一行的反引号。'
+      protectedText(code[2].replace(/^ (.*\S.*) $/, '$1'))
+      i += code[0].length
+      continue
     }
+    if (c === '&') {
+      const entity = text.slice(i).match(/^&(#(?:x[\da-f]+|\d+)|[a-z][a-z0-9]*);/i)
+      if (entity) {
+        const value = entityText(entity[1])
+        if (!value) return '无法还原这一行的 HTML 实体。请将实体替换为对应字符后重试。'
+        protectedText(value)
+        i += entity[0].length
+        continue
+      }
+    }
+    if (c === '\\' && /[!-/:-@[-\x60{-~]/.test(text[i + 1] ?? '')) {
+      protectedText(text[i + 1])
+      i += 2
+      continue
+    }
+    if (c === '*' || c === '_' || text.startsWith('~~', i) || text.startsWith('==', i)) {
+      let end = i + 1
+      while (text[end] === c) end++
+      const prev = text[i - 1] ?? ' ',
+        next = text[end] ?? ' '
+      const middle = c === '_' && /[\p{L}\d]/u.test(prev) && /[\p{L}\d]/u.test(next)
+      if (!middle && !(/\s/.test(prev) && /\s/.test(next))) {
+        let count = end - i
+        if (count > (c === '*' || c === '_' ? 3 : 2))
+          return '连续格式标记过多。请简化这一行的强调或高亮格式。'
+        while (count && stack[stack.length - 1] === c && !/\s/.test(prev)) {
+          stack.pop()
+          count--
+        }
+        if (count && /\s/.test(next))
+          return '这一行的强调、高亮或删除线标记未配对。请检查格式标记。'
+        for (let j = 0; j < count; j++) stack.push(c)
+        i = end
+        continue
+      }
+      visible += text.slice(i, end)
+      while (i < end) map.push(i++)
+      continue
+    }
+    if (text.startsWith('![', i)) return '这一行含图片或嵌入内容。请把图片或嵌入内容与正文分段。'
+    if ('<>'.includes(c))
+      return '这一行含尖括号，无法确认 HTML 或自动链接的显示范围。请将相关内容与正文分段。'
+    if ('|[]\\'.includes(c))
+      return '这一行含未识别的表格、链接或转义标记。请检查竖线、方括号和反斜杠。'
+    visible += c
+    map.push(i++)
   }
+  if (stack.length) return '这一行的强调、高亮或删除线标记未配对。请检查格式标记。'
   return { visible, map }
 }
-// Obsidian renders a paragraph as one DOM range, including line feeds after
-// <br>. Convert its UTF-16 offset before comparing a single Markdown line.
+function projectLine(line: string): Projection | string {
+  if (/^(?: {4}|\t)/.test(line)) return '行首有四个空格或制表符，可能是缩进代码。请检查缩进。'
+  if (/^\s*>/.test(line)) return '选区在引用块中。请改选引用块外的正文。'
+  if (/^\s*#/.test(line)) return '行首有标题或标签标记。请在普通正文段落中选词。'
+  if (/^\s*\|/.test(line)) return '行首有表格竖线。请在表格外的正文中选词。'
+  if (/^\s*(?:[-*+]\s|\d+[.)]\s)/.test(line)) return '选区在列表项中。请在列表外的正文中选词。'
+  return inline(line.replace(/[ \t]+\^[A-Za-z0-9-]+[ \t]*$/, '').replace(/(?<!\\)\\$/, ''))
+}
+export function projection(line: string) {
+  const result = projectLine(line)
+  return typeof result === 'string' ? undefined : result
+}
+function displayedLine(line: string) {
+  return line.replace(/[ \t]+\^src-[a-z0-9]+[ \t]+$/, '')
+}
 function readingPosition(lines: string[], row: number, column: number, rendered: string) {
-  const parts = rendered.split('\n')
+  const parts = rendered.split('\n').map(displayedLine)
   const before = rendered.slice(0, column)
   const delta = before.split('\n').length - 1
-  const text = parts[delta]
   if (row < 0) {
-    // Already-rendered views can predate plugin registration. Never guess
-    // between identical occurrences when the section callback is unavailable.
+    // Older previews sometimes have no source section. Never choose the first duplicate.
     for (let i = 0; i + parts.length <= lines.length; i++) {
       if (!parts.every((part, j) => projection(lines[i + j])?.visible.trim() === part.trim()))
         continue
-      if (row >= 0) return
+      if (row >= 0)
+        return '阅读视图没有提供行号，且有多段相同正文。请切到编辑模式，在目标段落重新选词。'
       row = i
     }
-    if (row < 0) return
+    if (row < 0)
+      return '阅读视图没有提供行号，也找不到与显示文字一致的段落。请重新打开笔记或切到编辑模式选词。'
   }
-  return { row: row + delta, column: column - before.lastIndexOf('\n') - 1, text }
+  return {
+    row: row + delta,
+    column: column - before.lastIndexOf('\n') - 1,
+    text: parts[delta],
+  }
 }
 
 export function locate(src: string, row: number, column: number, raw: string, rendered?: string) {
+  const result = locateSelection(src, row, column, raw, rendered)
+  return typeof result === 'string' ? undefined : result
+}
+
+export function locateSelection(
+  src: string,
+  row: number,
+  column: number,
+  raw: string,
+  rendered?: string,
+) {
+  if (/[\r\n]/.test(raw)) return '选区跨越多行。请只选同一行内的英文单词或短语。'
   if (rendered === undefined) {
-    const pair = raw.match(/^(\*\*|\*)([^*]+)\1$/)
+    const pair = raw.match(/^(\*{1,3}|_{1,3}|==|~~)([^*_=~]+)\1$/)
     if (pair) {
       column += pair[1].length
       raw = pair[2]
     }
   }
+  const word = raw.trim()
+  if (!/[a-zA-Z]/.test(word)) return '选区没有英文字母。请选英文单词或短语。'
+  if (!/^[-\p{L}\p{M}\d’' ]+$/u.test(word))
+    return '选区含标点、特殊空格或格式标记。请只选词语本身，可保留连字符和撇号。'
   const lines = src.split(/\r?\n/)
   if (rendered !== undefined) {
     const pos = readingPosition(lines, row, column, rendered)
-    if (!pos) return
+    if (typeof pos === 'string') return pos
     row = pos.row
     column = pos.column
     rendered = pos.text
   }
-  const line = lines[row],
-    word = raw.trim()
-  if (!line || !/[a-zA-Z]/.test(word) || /[\r\n]/.test(raw) || !/^[-\p{L}\p{M}\d’' ]+$/u.test(word))
-    return
-  const m = projection(line)
-  if (!m) return
+  const line = lines[row]
+  if (!line) return '选区所在行已为空或不存在。请刷新笔记后重新选词。'
+  const at = '第' + (row + 1) + '行：'
+  let fenced = false
+  for (let i = 0; i < row; i++) if (/^\s*(\x60{3,}|~~~)/.test(lines[i])) fenced = !fenced
+  if (fenced || /^\s*(\x60{3,}|~~~)/.test(line))
+    return at + '选区在代码块中。请在代码块外的正文选词。'
+  if (lines[0] === '---' && !lines.slice(1, row).includes('---'))
+    return at + '选区位于笔记属性区。请在属性区下方的正文选词。'
+  const m = projectLine(line)
+  if (typeof m === 'string') return at + m
   const start = column + raw.length - raw.trimStart().length
   let col = start
   if (rendered !== undefined) {
-    // Continuation indentation is omitted by the Markdown renderer.
-    const displayed = rendered.replace(/[ \t]+\^src-[a-z0-9]+[ \t]+$/, '')
-    if (m.visible.trim() !== displayed.trim()) return
+    const expected = m.visible.trim(),
+      actual = rendered.trim()
+    if (expected !== actual) {
+      let diff = 0
+      while (expected[diff] === actual[diff]) diff++
+      const hint =
+        line.includes('](') || line.includes('[[')
+          ? '请检查链接文字和格式，或切到编辑模式选词。'
+          : '请刷新笔记，或切到编辑模式选词。'
+      const position = Array.from(actual.slice(0, diff)).length + 1
+      return at + '阅读视图与解析出的正文从第' + position + '个字符起不一致。' + hint
+    }
     const indent = (s: string) => s.length - s.trimStart().length
-    col = m.map[start + indent(m.visible) - indent(displayed)]
+    col = m.map[start + indent(m.visible) - indent(rendered)]
   }
-  if (col < 0 || col == null || line.slice(col, col + word.length) !== word || !m.map.includes(col))
-    return
-  let fenced = false
-  for (let i = 0; i < row; i++) if (/^\s*(\x60{3,}|~~~)/.test(lines[i])) fenced = !fenced
-  if (fenced || (lines[0] === '---' && lines.slice(1, row + 1).indexOf('---') < 0)) return
+  const off = m.map.indexOf(col)
+  if (
+    col === -1 ||
+    (rendered === undefined && off < 0 && line.slice(col, col + word.length) === word)
+  )
+    return at + '选区在链接、行内代码或其他受保护的标记内。请改选标记外的正文。'
+  if (col == null || off < 0) return at + '选区位置已超出当前正文。请重新选词。'
+  for (let j = 0; j < word.length; j++)
+    if (m.map[off + j] !== col + j)
+      return at + '选区跨越链接、代码或格式边界。请只选同一格式内的连续文字。'
+  if (line.slice(col, col + word.length) !== word)
+    return at + '所选文字与原文对应位置不一致。请刷新笔记后重新选词。'
   const stamp = /^\s*\x60?\d{1,2}:\d\d(?::\d\d)?\x60?(?:\s|$)/
   let a = row,
     b = row
@@ -185,14 +307,13 @@ export function locate(src: string, row: number, column: number, raw: string, re
     const end = x.index + x[0].length
     if (!/\b(?:Dr|Mr|Mrs|Ms|Prof|e\.g|i\.e)\.\s+$/i.test(m.visible.slice(0, end))) breaks.push(end)
   }
-  const off = m.map.indexOf(col),
-    sentence = m.visible
-      .slice(
-        breaks.filter((i) => i <= off).pop(),
-        breaks.find((i) => i > off),
-      )
-      .trim()
-      .replace(/^\d{1,2}:\d\d(?::\d\d)?\s+/, '')
+  const sentence = m.visible
+    .slice(
+      breaks.filter((i) => i <= off).pop(),
+      breaks.find((i) => i > off),
+    )
+    .trim()
+    .replace(/^\d{1,2}:\d\d(?::\d\d)?\s+/, '')
   return {
     row,
     col,

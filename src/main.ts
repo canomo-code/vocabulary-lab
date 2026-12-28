@@ -19,7 +19,7 @@ import {
   Platform,
   setIcon,
 } from 'obsidian'
-import { validLabel, Config, allowed, valid, locate } from './core'
+import { validLabel, Config, allowed, valid, locateSelection } from './core'
 const wordActions = [
   ['lookup', '查词'],
   ['edit', '收集并编辑'],
@@ -410,10 +410,15 @@ export default class Lab extends Plugin {
       p.snapshot === undefined ||
       p.snapshot === src ||
       p.snapshot.replace(/\r\n/g, '\n') === src.replace(/\r\n/g, '\n')
-    const hit = unchanged ? locate(src, p.row, p.col, p.raw, p.rendered) : undefined
+    const hit = !unchanged
+      ? '阅读视图与磁盘上的笔记版本不同。请等待保存或同步完成，重新打开笔记后选词。'
+      : p.source !== undefined && src.split(/\r?\n/)[p.row] !== p.source
+        ? '选词后第' + (p.row + 1) + '行内容已变化。请在最新正文中重新选词。'
+        : locateSelection(src, p.row, p.col, p.raw, p.rendered)
     this.reset()
-    if (!hit || (p.source !== undefined && hit.line !== p.source)) {
-      new Notice('无法唯一定位，请重新选择普通段落中的文字。未写入。')
+    if (typeof hit === 'string') {
+      const action = wordActions.find(([id]) => id === mode)![1]
+      new Notice(action + '失败，未写入。\n' + hit, 9000)
       return
     }
     // Obsidian restores the underlying range on modal close. Clear only the
