@@ -11,6 +11,16 @@ const js = ts.transpile(source, {
 const core = {}
 Function('exports', 'require', js)(core, require)
 const { locate, projection } = core
+const scope = { sources: ['Reading'], folder: '', recursive: true }
+const exists = p => ['Reading', 'Reading/Words'].includes(p)
+const note = 'Reading/Walk.md'
+assert(core.selectable(scope, note, exists))
+assert(!core.allowed(scope, note, exists))
+for (const p of ['Other/X.md', 'Reading/Backup/X.md', 'Reading/VOC-x.md', 'Reading/00_Vocabulary.md', 'Reading/../X.md'])
+  assert(!core.selectable(scope, p, exists))
+scope.folder = 'Reading/Words'
+assert(core.allowed(scope, note, exists))
+assert(!core.selectable(scope, 'Reading/Words/X.md', exists))
 let failures = 0,
   checks = 0
 function check(name, fn) {

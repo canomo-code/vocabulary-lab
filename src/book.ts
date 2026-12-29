@@ -1,7 +1,7 @@
 import { groupContexts } from './entry-format'
 import { bookNavigation } from './book-navigation'
 import { layoutFields, senseHosts } from './field-layout'
-import { bookSearch, searchRows } from './book-search'
+import { bookSearch, indicateMatch, searchRows } from './book-search'
 import { MarkdownView, Notice, Platform, TFile, TFolder, type WorkspaceLeaf } from 'obsidian'
 import type Lab from './main'
 import { valid } from './core'
@@ -28,6 +28,7 @@ export class Book {
   fields = new WeakMap<TFile, ReturnType<typeof searchRows>>()
   private revisions = new WeakMap<TFile, number>()
   private reading = new WeakMap<TFile, Promise<Entry | null>>()
+  private ribbon: HTMLElement
   timer = 0
   constructor(private l: Lab) {
     const { workspace: w, vault: v } = l.app
@@ -67,11 +68,16 @@ export class Book {
       window.clearTimeout(this.timer)
       for (const view of this.pages.keys()) this.close(view)
     })
-    l.addRibbonIcon('book-open', '打开词汇书', () => void this.open())
+    this.ribbon = l.addRibbonIcon('book-open', '打开词汇书', () => void this.open())
+    this.ribbon.hidden = !l.hasSource()
     l.addCommand({
       id: 'open-book',
       name: '打开词汇书',
-      callback: () => void this.open(),
+      checkCallback: (checking) => {
+        if (!l.hasSource()) return false
+        if (!checking) void this.open()
+        return true
+      },
     })
     l.addCommand({
       id: 'write-book-index',
@@ -151,7 +157,7 @@ export class Book {
   }
   private opening = false
   async open(target?: WorkspaceLeaf) {
-    if (this.opening) return false
+    if (this.opening || !this.l.hasSource()) return false
     const dest = this.destination()
     if (!dest) {
       new Notice('请在 Vocabulary Lab 设置中检查文稿、词条和词汇书目录')
@@ -288,6 +294,7 @@ export class Book {
   }
   sync() {
     const l = this.l
+    this.ribbon.hidden = !l.hasSource()
     const live = new Set<MarkdownView>()
     for (const leaf of l.app.workspace.getLeavesOfType('markdown')) {
       const v = leaf.view
@@ -572,6 +579,7 @@ export class Book {
     }
     more.onclick = () => void batch()
     let request = 0
+    let clearMatch: (() => void) | undefined
     const { bar, update } = bookSearch(
       wrap,
       sorted,
@@ -587,7 +595,7 @@ export class Book {
         this.fields.set(file, fields)
         return fields
       },
-      async (index, target) => {
+      async (index, target, query) => {
         const ticket = ++request
         const live = () => current() && ticket === request
         if (!live()) return
@@ -627,9 +635,8 @@ export class Book {
           const top = toolbar.offsetHeight + 2 + context
           root.scrollTop += hit.getBoundingClientRect().top - root.getBoundingClientRect().top - top
           rememberPosition()
-          entries.querySelector('.vl-found')?.removeClass('vl-found')
-          hit.addClass('vl-found')
-          window.setTimeout(() => hit.removeClass('vl-found'), 1800)
+          clearMatch?.()
+          clearMatch = indicateMatch(hit, query)
         } else new Notice('该词条格式异常，无法定位')
         if (!more.hidden) page.observer?.observe(more)
       },
@@ -666,14 +673,17 @@ export class Book {
       }
     }
     toolbar.append(bar)
-    const search = bar.querySelector<HTMLInputElement>('input')!
     const results = bar.querySelector<HTMLElement>('.vl-matches')!
-    bar.addEventListener('focusin', () => reveal(true))
+    bar.addEventListener('focusin', () => {
+      clearMatch?.()
+      clearMatch = undefined
+      reveal(true)
+    })
     root.addEventListener(
       'scroll',
       () => {
         const top = Math.max(0, root.scrollTop)
-        if (top <= 1 || search.value || !results.hidden || bar.matches(':focus-within'))
+        if (top <= 1 || !results.hidden || bar.matches(':focus-within'))
           reveal(true)
         else if (Math.abs(top - reference) < 6) return
         else if (top < reference) reveal(true)

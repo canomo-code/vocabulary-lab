@@ -93,7 +93,7 @@ export function registerAssistant(lab: Lab, native: () => boolean) {
         return
       }
       if (reveal) await ws.revealLeaf(leaf)
-      else if (!lab.app.loadLocalStorage('vl-assistant-intro')) {
+      else if (lab.ok(lab.current()) && !lab.app.loadLocalStorage('vl-assistant-intro')) {
         new Notice('右侧栏已添加「词汇助手」，可从侧栏视图菜单打开。', 6000)
         lab.app.saveLocalStorage('vl-assistant-intro', true)
       }
@@ -132,6 +132,7 @@ export function registerAssistant(lab: Lab, native: () => boolean) {
     lab.register(() => observer.disconnect())
   })
   lab.flow.refreshAssistant = () => {
+    syncLayout()
     if (!enabled) return
     for (const leaf of ws.getLeavesOfType(type))
       if (leaf.view instanceof AssistantView) leaf.view.refresh()

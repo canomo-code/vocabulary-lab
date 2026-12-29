@@ -22,7 +22,7 @@ import {
   Platform,
   setIcon,
 } from 'obsidian'
-import { validLabel, Config, allowed, valid, locateSelection } from './core'
+import { validLabel, Config, allowed, hasSource, selectable, valid, locateSelection } from './core'
 const wordActions = [
   ['lookup', '查词'],
   ['edit', '收集并编辑'],
@@ -37,7 +37,7 @@ type Pick = {
   col: number
   rendered?: string
   snapshot?: string
-  clicked?: boolean
+  tapRects?: DOMRect[]
   paragraph?: Element | null
   rect?: DOMRect
   version: number
@@ -79,12 +79,15 @@ export default class Lab extends Plugin {
   permitted = (path: string) =>
     (installBuild || this.app.vault.getName() === 'VocabularyLab') &&
     allowed(this.cfg, path, this.dir)
+  hasSource = () => hasSource(this.cfg, this.dir)
+  selectable = (path: string) =>
+    (installBuild || this.app.vault.getName() === 'VocabularyLab') &&
+    selectable(this.cfg, path, this.dir)
   dir = (p: string) => this.app.vault.getAbstractFileByPath(p) instanceof TFolder
   ok = (v: MarkdownView | null): v is MarkdownView =>
     !!v &&
     !!v.file &&
-    (installBuild || this.app.vault.getName() === 'VocabularyLab') &&
-    allowed(this.cfg, v.file.path, this.dir)
+    this.selectable(v.file.path)
   current = () => this.app.workspace.getActiveViewOfType(MarkdownView)
   reset = () => {
     if (this.refreshFrame !== undefined) window.cancelAnimationFrame(this.refreshFrame)
@@ -92,7 +95,6 @@ export default class Lab extends Plugin {
     window.clearTimeout(this.pointerTimer)
     this.pointerTimer = undefined
     this.clearCorrections()
-    CSS.highlights?.delete('vl-picked')
     this.version++
     this.last = undefined
     this.button?.remove()
@@ -111,7 +113,7 @@ export default class Lab extends Plugin {
     this.flow = new Flow(this)
     this.appearance = new Appearance(this)
     this.book = new Book(this)
-    registerAssistant(this, () => shell(this.app.workspace) === 'native')
+    registerAssistant(this, () => shell(this.app.workspace) === 'native' && this.hasSource())
     this.linkColor = new LinkColor(this)
     this.registerEditorExtension(wordLinks)
     this.addSettingTab(new Panel(this))
@@ -152,7 +154,7 @@ export default class Lab extends Plugin {
       name: '修复当前文稿中显示的词汇块标识',
       checkCallback: (checking) => {
         const v = this.current()
-        if (!this.ok(v) || !v.file) return false
+        if (!this.ok(v) || !v.file || !this.permitted(v.file.path)) return false
         if (!checking)
           void this.flow.store
             .repairBlocks(v.file)
@@ -200,7 +202,7 @@ export default class Lab extends Plugin {
       (e) => {
         if (
           isElement(e.target) &&
-          (this.last?.clicked ||
+          (this.last?.tapRects ||
             e.target.closest('.markdown-source-view,.markdown-reading-view')) &&
           !this.button?.contains(e.target)
         )
@@ -210,7 +212,7 @@ export default class Lab extends Plugin {
     )
     this.registerDomEvent(window, 'orientationchange', this.reset)
     const reflow = () => {
-      if (this.last?.clicked) this.reset()
+      if (this.last?.tapRects) this.reset()
       else if (this.button) this.scheduleRefresh()
     }
     this.registerDomEvent(window, 'resize', reflow)
@@ -241,7 +243,7 @@ export default class Lab extends Plugin {
     const v = this.current()
     if (
       this.cfg.button === 'off' ||
-      (Platform.isMobile && this.cfg.mobileTap !== true) ||
+      (Platform.isMobile && this.cfg.mobileTap === false) ||
       !this.ok(v) ||
       v.getMode() !== 'preview' ||
       e.defaultPrevented ||
@@ -277,8 +279,9 @@ export default class Lab extends Plugin {
       if (at < m.index || at > m.index + m[0].length) continue
       r.setStart(node, m.index)
       r.setEnd(node, m.index + m[0].length)
+      const tapRects = Array.from(r.getClientRects()).filter((b) => b.width > 0 && b.height > 0)
       if (
-        !Array.from(r.getClientRects()).some(
+        !tapRects.some(
           (b) =>
             e.clientX >= b.left &&
             e.clientX <= b.right &&
@@ -288,10 +291,7 @@ export default class Lab extends Plugin {
       )
         continue
       const p = this.capture(r)
-      if (p) {
-        if (typeof Highlight !== 'undefined') CSS.highlights?.set('vl-picked', new Highlight(r))
-        this.refresh({ ...p, clicked: true })
-      }
+      if (p) this.refresh({ ...p, tapRects })
       return
     }
   }
@@ -361,7 +361,7 @@ export default class Lab extends Plugin {
     const doc = (pick?.v ?? this.current())?.contentEl.ownerDocument ?? this.app.workspace.containerEl.ownerDocument
     if (this.flow.menu || doc.querySelector('.modal-container')) return
     const p = pick || this.capture()
-    if (!p && this.last?.clicked) return
+    if (!p && this.last?.tapRects) return
     if (!p || !p.raw.trim()) {
       if (
         !doc.querySelector('.prompt,.menu,.modal-container') &&
@@ -382,12 +382,16 @@ export default class Lab extends Plugin {
     }
     if (!this.button) {
       const bar = (this.button = doc.body.createDiv('vl-word-actions'))
+      // Only the button surface may establish a backdrop containing block.
+      // Its sibling marks use viewport coordinates, just like the outer bar.
+      const surface = bar.createDiv('vl-word-surface')
+      if (Platform.isMobile) surface.addClass('mod-raised')
       bar.onpointerdown = (e) => {
         e.preventDefault()
         e.stopPropagation()
       }
       for (const [mode, label] of wordActions) {
-        const b = bar.createEl('button', {
+        const b = surface.createEl('button', {
           text: label,
           cls:
             mode === 'lookup'
@@ -405,20 +409,21 @@ export default class Lab extends Plugin {
     }
     const b = this.button,
       rect = p.rect
+    this.markTappedWord(b, p.tapRects)
     b.removeClass('vl-outside-view', 'vl-desktop-corner')
     b.removeAttribute('style')
     const viewportWidth = b.win.innerWidth
     const width = b.offsetWidth
     const mobile = Platform.isMobile
     const { top: ceiling, bottom: edge } = readingBounds(p.v.contentEl, mobile)
-    if ((p.clicked || this.cfg.button === 'float') && rect && rect.height) {
+    if ((p.tapRects || this.cfg.button === 'float') && rect && rect.height) {
       const left = Math.max(
         10,
         Math.min(viewportWidth - width - 10, (rect.left + rect.right) / 2 - width / 2),
       )
-      const below = rect.bottom + (mobile && !p.clicked ? 34 : 10)
-      const above = rect.top - (mobile && !p.clicked ? 116 : 54)
-      const block = p.clicked ? p.paragraph?.getBoundingClientRect() : undefined
+      const below = rect.bottom + (mobile && !p.tapRects ? 34 : 10)
+      const above = rect.top - (mobile && !p.tapRects ? 116 : 54)
+      const block = p.tapRects ? p.paragraph?.getBoundingClientRect() : undefined
       const choices = block
         ? [block.bottom + 8, block.top - 52].filter(
             (t) =>
@@ -447,6 +452,19 @@ export default class Lab extends Plugin {
       b.style.top = Math.max(0, edge - 56) + 'px'
     } else {
       b.addClass('vl-desktop-corner')
+    }
+  }
+  // The menu owns the marks, so closing it also clears every wrapped fragment.
+  // No text-node edits, native selection handles or WebView Highlight dependency.
+  private markTappedWord(bar: HTMLElement, rects?: DOMRect[]) {
+    bar.querySelectorAll('.vl-tap-mark').forEach((mark) => mark.remove())
+    if (!rects) return
+    for (const rect of rects) {
+      const mark = bar.createSpan({ cls: 'vl-tap-mark', attr: { 'aria-hidden': 'true' } })
+      mark.style.left = rect.left + 'px'
+      mark.style.top = rect.top + 'px'
+      mark.style.width = rect.width + 'px'
+      mark.style.height = rect.height + 'px'
     }
   }
   async show(p: Pick, mode: 'lookup' | 'edit' | 'basket' = 'edit') {
@@ -580,7 +598,7 @@ class Panel extends PluginSettingTab {
       group('查词', [
         {
           name: '轻点单词显示菜单',
-          desc: '默认长按选词后显示。已收录的链接仍可轻点回看。',
+          desc: '关闭后需长按选词。已收录的链接仍可轻点回看。',
           visible: Platform.isMobile,
           control: { type: 'toggle', key: 'mobileTap' },
         },
@@ -614,7 +632,7 @@ class Panel extends PluginSettingTab {
       case 'basket':
         return basketMode(l.app) === 'hidden' ? 'hidden' : 'auto'
       case 'mobileTap':
-        return l.cfg.mobileTap === true
+        return l.cfg.mobileTap !== false
       case 'button':
         return l.cfg.button
       case 'recursive':
@@ -645,6 +663,7 @@ class Panel extends PluginSettingTab {
     if (scope) l.book.refresh()
     l.flow.stop()
     l.flow.active?.close()
+    if (scope) l.flow.bindDrafts()
     l.flow.hide()
     l.flow.badges()
     this.refreshBook?.()
@@ -686,7 +705,7 @@ class Panel extends PluginSettingTab {
       c = l.cfg
     const status = el.createEl('p')
     const update = () => {
-      status.hidden = valid(c, l.dir)
+      status.hidden = !c.folder || valid(c, l.dir)
       status.setText('请选择有效且不同的来源和词条目录')
     }
 

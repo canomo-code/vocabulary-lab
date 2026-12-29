@@ -102,6 +102,7 @@ export class Flow {
     l.register(() => this.store.invalidateNames())
     const drafts: unknown = this.app.loadLocalStorage(key)
     this.drafts = Array.isArray(drafts) ? (drafts as Draft[]) : []
+    this.bindDrafts()
     for (const d of this.drafts) if (d.status === '分析中') d.status = '已中断，可重试'
     this.l.addCommand({
       id: 'manage-entry',
@@ -166,7 +167,19 @@ export class Flow {
     return this.l.enabled && this.l.permitted(p)
   }
   usable(d: Draft) {
-    return this.inScope(d.path) && this.l.cfg.folder === d.folder
+    return d.folder === ''
+      ? this.l.enabled && this.l.selectable(d.path)
+      : this.inScope(d.path) && this.l.cfg.folder === d.folder
+  }
+  // Bind local drafts once. Later folder changes must never redirect them.
+  bindDrafts() {
+    let changed = false
+    for (const d of this.drafts) {
+      if (d.folder !== '' || !this.l.permitted(d.path)) continue
+      d.folder = this.l.cfg.folder
+      changed = true
+    }
+    if (changed) this.app.saveLocalStorage(key, this.drafts)
   }
   private serviceRevision = 0
   stop() {
@@ -432,7 +445,7 @@ export class Flow {
     rect?: DOMRect,
     paragraph?: Element | null,
   ) {
-    if (!this.inScope(path)) return
+    if (!this.l.enabled || !this.l.selectable(path)) return
     const old = this.existing(path, h)
     if (old && mode !== 'lookup') {
       if (mode === 'basket') new Notice('已在词篓中', 1200)
@@ -443,7 +456,7 @@ export class Flow {
     const phrase = /^wiped$/i.test(h.word) && /^ out\b/i.test(tail) ? h.word + tail.slice(0, 4) : ''
     const d: Draft = {
       ...h,
-      folder: this.l.cfg.folder,
+      folder: this.inScope(path) ? this.l.cfg.folder : '',
       path,
       originCol: h.col,
       id: uid(),
@@ -604,7 +617,7 @@ export class Flow {
     const context = sourceContext(service, text, hit)
     const targetSentence =
       service.range === 'paragraph' || service.range === 'article' ? hit.sentence : ''
-    let entry = quick ? undefined : await this.store.lookup(d.lemma)
+    let entry = quick || !d.folder ? undefined : await this.store.lookup(d.lemma)
     if (!current()) throw Error('请求已中断')
     if (this.app.loadLocalStorage('vl-approved-url') !== endpoint(service.url))
       throw Error('地址变化，请重新保存密钥')
@@ -621,7 +634,7 @@ export class Flow {
       quick,
     )
     if (!current()) throw Error('请求已中断')
-    if (!quick && a.lemma.toLowerCase() !== d.lemma.toLowerCase() && !entry) {
+    if (!quick && d.folder && a.lemma.toLowerCase() !== d.lemma.toLowerCase() && !entry) {
       entry = await this.store.lookup(a.lemma)
       if (
         entry &&
@@ -920,7 +933,7 @@ export class Flow {
       defs.hidden = false
       pos.disabled = !!d.partial || !!d.update
       pos.value = d.pos
-      if (!d.lemma.trim()) return
+      if (!d.folder || !d.lemma.trim()) return
       try {
         const e = await this.store.lookup(d.lemma.trim())
         if (id !== seq || !this.usable(d) || busy || this.active !== m || !m.modalEl.isConnected)
@@ -1066,6 +1079,10 @@ export class Flow {
             : '确认保存',
       async () => {
         if (busy || !this.usable(d)) return
+        if (!d.folder || !this.inScope(d.path)) {
+          status.setText('草稿已留在词篓。请在 Vocabulary Lab 设置中选择「词条保存到」，再从词篓打开并保存。')
+          return
+        }
         if (!d.lemma.trim()) {
           status.setText('请填原形，或先留作草稿')
           lemma.focus()

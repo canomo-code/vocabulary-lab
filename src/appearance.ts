@@ -48,6 +48,7 @@ export class Appearance {
     const base = this.l.cfg.folder
     return (
       !!base &&
+      this.l.hasSource() &&
       p.startsWith(base + '/VOC-') &&
       p.slice(0, p.lastIndexOf('/')) === base &&
       p.endsWith('.md')

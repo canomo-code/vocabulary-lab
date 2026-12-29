@@ -59,6 +59,59 @@ function snippet(el: HTMLElement, text: string, q: string, full = false) {
 
 type Candidates = { q: string; scope: string; ready: boolean; words: Hit[]; body: Hit[] }
 
+// Keep the original example markup and link handlers intact, even when a
+// phrase spans the marked source word. Skip field labels and other senses.
+function matchRange(hit: HTMLElement, query: string) {
+  const value = hit.matches('article') ? hit.querySelector('h1 > a')
+    : hit.matches('.vl-field') ? hit.lastElementChild
+    : hit.querySelector('blockquote > p') ?? hit
+  if (!value) return
+  const doc = value.ownerDocument
+  const walker = doc.createTreeWalker(value, NodeFilter.SHOW_TEXT)
+  const nodes: Text[] = []
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.parentElement?.closest('strong, .vl-placed') || hit.matches('.vl-field'))
+      nodes.push(node as Text)
+  }
+  const text = nodes.map(node => node.data).join('')
+  let start = text.toLowerCase().indexOf(query)
+  if (start < 0) return
+  let end = start + query.length
+  const range = doc.createRange()
+  for (const node of nodes) {
+    if (start >= 0 && start < node.length) range.setStart(node, start)
+    if (end <= node.length) {
+      range.setEnd(node, end)
+      return range
+    }
+    start -= node.length
+    end -= node.length
+  }
+}
+
+export function indicateMatch(hit: HTMLElement, query: string) {
+  const win = hit.ownerDocument.defaultView
+  const registry = win?.CSS.highlights
+  const range = registry && win.Highlight && matchRange(hit, query)
+  const name = 'vl-book-match'
+  if (range) {
+    if (!registry.has(name)) registry.set(name, new win.Highlight())
+    registry.get(name)!.add(range)
+  } else hit.addClass('vl-found-field')
+  hit.addClass('vl-found')
+  const clear = () => {
+    window.clearTimeout(timer)
+    hit.removeClass('vl-found', 'vl-found-field')
+    if (range) {
+      const markers = registry.get(name)
+      markers?.delete(range)
+      if (!markers?.size) registry.delete(name)
+    }
+  }
+  const timer = window.setTimeout(clear, 2000)
+  return clear
+}
+
 // Keep unranked candidates in file order. A longer prefix can change a word's rank.
 export function filterHits(words: Hit[], rows: Hit[][], q: string, scope: string, ready: boolean,
   previous?: Candidates) {
@@ -95,7 +148,7 @@ export function bookSearch(
   files: TFile[],
   current: () => boolean,
   readRows: (file: TFile) => Promise<Row[] | null>,
-  locate: (index: number, target: string) => Promise<void>,
+  locate: (index: number, target: string, query: string) => Promise<void>,
 ) {
   const bar = wrap.createDiv('vl-find')
   const icon = bar.createSpan()
@@ -172,19 +225,25 @@ export function bookSearch(
     wrap.removeClass('vl-search-open')
     input.setAttribute('aria-expanded', 'false')
   }
+  // Leaving search preserves the query. Only Escape, clear and a confirmed
+  // match reset it. Ignore scrolling inside results and layout-driven scrolls.
+  const dismiss = () => {
+    if (!menu.hidden) hide()
+    const focused = bar.ownerDocument.activeElement
+    if (focused && bar.contains(focused)) (focused as HTMLElement).blur()
+  }
   const reset = () => {
-    hide()
+    dismiss()
     previous = undefined
     matches = []
     input.value = ''
     close.hidden = true
-    input.blur()
   }
   const choose = (i: number) => {
     const item = matches[i]
     if (!item) return
     reset()
-    void locate(item.index, item.row.target)
+    void locate(item.index, item.row.target, query)
   }
   function draw() {
     const fragment = menu.ownerDocument.createDocumentFragment()
@@ -278,12 +337,27 @@ export function bookSearch(
   bar.addEventListener('focusout', (e) => {
     if (e.relatedTarget && !bar.contains(e.relatedTarget as Node)) hide()
   })
-  wrap.addEventListener(
+  const root = wrap.parentElement!
+  root.addEventListener(
     'pointerdown',
     (e) => {
-      if (!bar.contains(e.target as Node)) hide()
+      if (!bar.contains(e.target as Node)) dismiss()
     },
     true,
+  )
+  root.addEventListener(
+    'wheel',
+    (e) => {
+      if (e.deltaY && !e.ctrlKey && !menu.contains(e.target as Node)) dismiss()
+    },
+    { passive: true },
+  )
+  root.addEventListener(
+    'touchmove',
+    (e) => {
+      if (e.touches.length === 1 && !menu.contains(e.target as Node)) dismiss()
+    },
+    { passive: true },
   )
   bar.onkeydown = (e) => {
     if (e.isComposing) return

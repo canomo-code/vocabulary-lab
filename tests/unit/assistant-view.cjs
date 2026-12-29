@@ -60,6 +60,8 @@ const workspace = {
   },
 }
 const lab = {
+  current: () => ({}),
+  ok: () => true,
   register() {},
   registerEvent() {},
   enabled: true,

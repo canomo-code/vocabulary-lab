@@ -1,10 +1,10 @@
 # Vocabulary Lab
 
-[Install from Obsidian](https://community.obsidian.md/plugins/vocabulary-lab) · [中文说明](#中文说明) · [Download 0.19.29](https://github.com/canomo-code/vocabulary-lab/raw/0.19.29/downloads/vocabulary-lab-0.19.29.zip) · [Report an issue](https://github.com/canomo-code/vocabulary-lab/issues)
+[Install from Obsidian](https://community.obsidian.md/plugins/vocabulary-lab) · [中文说明](#中文说明) · [Download 0.19.33](https://github.com/canomo-code/vocabulary-lab/raw/0.19.33/downloads/vocabulary-lab-0.19.33.zip) · [Report an issue](https://github.com/canomo-code/vocabulary-lab/issues)
 
 Vocabulary Lab is an **Obsidian plugin for learning English while reading**. Save a word or phrase with its original sentence, group examples by meaning, and jump back to the paragraph where you found it. Search your vocabulary across notes or collect words in a basket to review later. The interface is in Chinese. Tested on Windows and Android.
 
-**[What’s new in 0.19.29](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.29)** · Search large vocabulary books faster, keep your place when editing definitions, and find plugin options in Obsidian’s settings search.
+**[What’s new in 0.19.33](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.33)** · Tap a word to see exactly what you selected, keep local drafts before choosing a destination, and scroll back to reading without losing your search.
 
 ## Installation
 
@@ -14,16 +14,18 @@ To update, check for updates under **Community plugins** and select **Update** n
 
 ### Manual installation
 
-1. Download the [plugin ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.29/downloads/vocabulary-lab-0.19.29.zip) and extract the `vocabulary-lab` folder into `.obsidian/plugins/` inside your vault.
+1. Download the [plugin ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.33/downloads/vocabulary-lab-0.19.33.zip) and extract the `vocabulary-lab` folder into `.obsidian/plugins/` inside your vault.
 2. Check that `main.js`, `styles.css` and `manifest.json` are directly inside `.obsidian/plugins/vocabulary-lab/`.
 3. Restart Obsidian and enable Vocabulary Lab under **Settings → Community plugins**. When updating, keep your existing `data.json`.
 
 ## Usage
 
 1. Create two folders in your vault, such as `Reading` and `Words`. Under **Settings → Vocabulary Lab → 采集范围**, add `Reading` as a source (文稿来源) and select `Words` as the destination (词条保存到).
-2. In a note under `Reading`, write “A willow stood beside the river.” Select **willow**, choose **收集并编辑** (collect and edit), enter a definition, and click **确认保存** (save). On Android, long-press to select text.
+2. In a note under `Reading`, write “A willow stood beside the river.” Select **willow**, choose **收集并编辑** (collect and edit), enter a definition, and click **确认保存** (save). In Reading view, tap a word on mobile or click it on desktop. Long-press to select a phrase on mobile.
 3. Saving creates `Words/VOC-willow.md` and turns the selected text into an internal link. The plugin adds a block ID to the source paragraph if needed. Choose **放入词篓** (add to basket) to defer editing without changing the source note.
 4. Run **打开词汇书** (open vocabulary book) from the command palette. Search for *willow* and click **返回原文** to revisit the original passage.
+
+Only notes in your configured source folders show the selection menu. You can start with a source folder alone. **查词** (AI lookup) checks your AI settings when requested. **收集并编辑** opens the editor, and **放入词篓** keeps a draft on this device without calling AI. Choose a destination before saving a vocabulary note. Drafts made without a destination bind to the first valid folder you configure for that source.
 
 If an older source note shows a block ID in Reading view, run **修复当前文稿中显示的词汇块标识** to move trailing spaces before matching Vocabulary Lab block IDs in that note.
 
@@ -31,7 +33,7 @@ If an older source note shows a block ID in Reading view, run **修复当前文�
 
 ### Reading the vocabulary book
 
-Run **打开词汇书** from the command palette on desktop or mobile. On a phone, swipe up to continue reading and hide the toolbars. Swipe down toward earlier entries to bring back the controls and search box. The command reuses an open book and keeps pinned notes in place.
+Run **打开词汇书** from the command palette on desktop or mobile. On a phone, swipe up to continue reading and hide the toolbars. Swipe down toward earlier entries to bring back the controls and search box. The command reuses an open book and keeps pinned notes in place. Scroll the book to dismiss results and keep the query, or scroll inside the results to keep browsing them. Select a result to briefly highlight the matching text.
 
 Under **Settings → Vocabulary Lab → 阅读外观 → 单词链接颜色**, use the color picker or paste a hex code such as `#278A93` or `#39C`. Clear the field to follow the theme. Reading view and Live Preview share this preference on this device and vault.
 
@@ -51,13 +53,13 @@ You can choose a JSON style file outside the vault. Clicking **复制** in the s
 
 **在 Obsidian 里读英文、收生词，复习时回到第一次读到它的那句话。**
 
-[社区安装](https://community.obsidian.md/plugins/vocabulary-lab) · [下载 0.19.29 安装包](https://github.com/canomo-code/vocabulary-lab/raw/0.19.29/downloads/vocabulary-lab-0.19.29.zip) · [安装](#安装) · [第一次收词](#第一次收词) · [样式手册](docs/样式导入.md) · [反馈问题](https://github.com/canomo-code/vocabulary-lab/issues)
+[社区安装](https://community.obsidian.md/plugins/vocabulary-lab) · [下载 0.19.33 安装包](https://github.com/canomo-code/vocabulary-lab/raw/0.19.33/downloads/vocabulary-lab-0.19.33.zip) · [安装](#安装) · [第一次收词](#第一次收词) · [样式手册](docs/样式导入.md) · [反馈问题](https://github.com/canomo-code/vocabulary-lab/issues)
 
 **Obsidian 1.14.4+** · Windows / Android · 中文界面 · 作者 [Canomo](https://github.com/canomo-code)
 
 Vocabulary Lab 是一款用于英文精读和听力文稿学习的 **[Obsidian](https://obsidian.md/) 第三方插件**。在 Markdown 笔记中选中单词或短语，保存原句、词义和出处。再次读到这个词时，悬停或轻点链接，就能看到它在这句话里的意思。
 
-**[0.19.29 更新说明](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.29)** · 加快大词汇书搜索，修改释义时保留阅读位置，支持在 Obsidian 设置中直接搜索插件选项。
+**[0.19.33 更新说明](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.33)** · 只选文稿来源即可查词、留草稿。轻点单词会标出所选位置，滚动词汇书正文可收起搜索并保留关键词。
 
 手动收录、编辑、搜索和回看都可以离线使用。需要自动查词时，再接入自己的 AI 服务。
 
@@ -82,7 +84,7 @@ Vocabulary Lab 是一款用于英文精读和听力文稿学习的 **[Obsidian](
 
 ### 手动安装与更新
 
-1. 下载 [vocabulary-lab-0.19.29.zip](https://github.com/canomo-code/vocabulary-lab/raw/0.19.29/downloads/vocabulary-lab-0.19.29.zip)。GitHub 的 **Code → Download ZIP** 下载的是源码。
+1. 下载 [vocabulary-lab-0.19.33.zip](https://github.com/canomo-code/vocabulary-lab/raw/0.19.33/downloads/vocabulary-lab-0.19.33.zip)。GitHub 的 **Code → Download ZIP** 下载的是源码。
 2. 解压，把整个 `vocabulary-lab` 文件夹放进目标库的 `.obsidian/plugins/`。Android 文件管理器可能需要先开启「显示隐藏文件」。更改过 Obsidian 配置目录的用户请使用实际路径。
 3. 重新加载 Obsidian，在 **设置 → 第三方插件** 中启用 **Vocabulary Lab**。若插件未出现，请检查是否多套了一层同名目录。
 
@@ -110,7 +112,7 @@ Vocabulary Lab 是一款用于英文精读和听力文稿学习的 **[Obsidian](
 
 1. 在库内新建两个文件夹 `Reading` 和 `Words`。打开 **设置 → Vocabulary Lab → 采集范围**，把「文稿来源」设为 `Reading`，「词条保存到」设为 `Words`。
 2. 在 `Reading/Walk.md` 写下 *A willow stood beside the river.*，切换到阅读视图。
-3. 在 Windows 单击或选中 **willow**，在 Android 长按选词。选择 **收集并编辑**，填入中文释义「柳树」、词性「noun」和文中意思「河边的一棵柳树」，点 **确认保存**。
+3. 在电脑上单击 **willow**，或在手机上轻点这个词。选择 **收集并编辑**，填入中文释义「柳树」、词性「noun」和文中意思「河边的一棵柳树」，点 **确认保存**。
 4. 打开命令面板，运行 **Vocabulary Lab: 打开词汇书**。也可以在插件设置顶部点「创建并打开」。找到 *willow*，点「返回原文」检查出处。
 
 保存后，库中会出现这些笔记。
@@ -133,7 +135,9 @@ Vocabulary Lab 是一款用于英文精读和听力文稿学习的 **[Obsidian](
 | 收集并编辑 | 打开卡片，核对原形、义项和例句。确认后写入词条和原文。 | 想马上记下一条用法 |
 | 放入词篓 | 在本机保存选词、原句和位置，不触发 AI 请求。打开词篓可连续编辑。 | 想保持阅读节奏，稍后批量整理 |
 
-手机默认长按选词，也可开启「查词 → 轻点单词显示菜单」。短语请选中完整范围。电脑还可以使用右键菜单或命令面板。文稿来源支持多个目录，子文件夹需开启「包含子目录」。
+只有指定来源内的文稿会显示选词菜单。只选来源即可查词和暂存草稿。确认保存词条前需选择「词条保存到」。未指定目录时留下的草稿会绑定到为该来源首次设置的有效目录，之后更换目录不会转移已有草稿。
+
+手机默认轻点英文词显示菜单，可在「查词 → 轻点单词显示菜单」关闭。短语请选中完整范围。电脑还可以使用右键菜单或命令面板。文稿来源支持多个目录，子文件夹需开启「包含子目录」。
 
 ### 打开词篓
 
@@ -159,6 +163,7 @@ Vocabulary Lab 是一款用于英文精读和听力文稿学习的 **[Obsidian](
 
 - 词汇书按首次收录顺序排列，追加例句不改变位置。点击词头可打开独立词条。
 - 可搜索词头、中文释义、英文释义、自定义字段、例句和文中意思。首次正文搜索在本机建立索引，尚未滚动到的词也能搜到。
+- 滚动正文会收起搜索结果并保留关键词，点回搜索框即可继续。滚动结果列表不会退出搜索。选择结果后，正文会短暂标出匹配文字。
 - 在非空词汇书的阅读视图运行「更新词汇书 Markdown 目录」，可以生成原生链接列表，停用插件后仍能浏览。手写内容请放在 `vl-index` 标记之外。
 
 ## 个性化设置

@@ -24,30 +24,44 @@ export type Config = {
   recursive: boolean
   button: 'bottom' | 'float' | 'off'
 }
-export function valid(c: Config, exists: (p: string) => boolean) {
-  const safe = (p: string) =>
+function safeFolder(p: string, exists: (p: string) => boolean) {
+  return (
     typeof p === 'string' &&
     p.length > 0 &&
     p
       .split('/')
       .every((x) => !!x && x.trim() === x && !x.startsWith('.') && !/[\\:*?"<>|#^[\]]/.test(x)) &&
     exists(p)
+  )
+}
+export function hasSource(c: Config, exists: (p: string) => boolean) {
+  return Array.isArray(c.sources) && c.sources.some(s => safeFolder(s, exists))
+}
+export function valid(c: Config, exists: (p: string) => boolean) {
   return (
-    safe(c.folder) &&
+    safeFolder(c.folder, exists) &&
     Array.isArray(c.sources) &&
     c.sources.length > 0 &&
-    c.sources.every((s) => safe(s) && s !== c.folder && !s.startsWith(c.folder + '/'))
+    c.sources.every((s) => safeFolder(s, exists) && s !== c.folder && !s.startsWith(c.folder + '/'))
   )
 }
 export function allowed(c: Config, p: string, exists: (p: string) => boolean) {
+  return valid(c, exists) && selectable(c, p, exists)
+}
+// Selection is read-only. Keep allowed() stricter for every store operation.
+export function selectable(c: Config, p: string, exists: (p: string) => boolean) {
   return (
-    valid(c, exists) &&
+    Array.isArray(c.sources) &&
+    typeof c.folder === 'string' &&
     /\.md$/.test(p) &&
     !/(^|\/)\.{1,2}\/|\\|\/\//.test(p) &&
     !p.startsWith(c.folder + '/') &&
     !/(?:^|\/)(?:Backup\/|00_Vocabulary\.md$|VOC-[^/]+\.md$)/i.test(p) &&
     c.sources.some(
-      (s) => p.startsWith(s + '/') && (c.recursive || !p.slice(s.length + 1).includes('/')),
+      (s) =>
+        p.startsWith(s + '/') &&
+        safeFolder(s, exists) &&
+        (c.recursive || !p.slice(s.length + 1).includes('/')),
     )
   )
 }

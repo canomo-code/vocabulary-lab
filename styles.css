@@ -751,16 +751,13 @@ button.vl-back {
 .vl-find [hidden] {
   display: none !important;
 }
-.vl-find:focus-within {
-  border-color: var(--interactive-accent);
-}
 .vl-matches {
   position: absolute;
-  top: 100%;
-  left: 0;
-  right: 0;
+  top: calc(100% + 5px);
+  left: -1px;
+  right: -1px;
   border: 1px solid var(--background-modifier-border);
-  border-radius: 0 0 10px 10px;
+  border-radius: var(--radius-m, 8px);
   background: var(--background-primary);
   box-shadow: var(--shadow-s);
   padding: 5px;
@@ -804,18 +801,16 @@ button.vl-back {
 .vl-find .vl-match.is-active {
   background: var(--background-modifier-hover);
 }
-.vl-pages .vl-found h1 a {
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--interactive-accent) 15%, transparent);
-}
 .is-mobile .vl-reading-book > .vl-book {
+  container-type: size;
   --vl-inset: calc(var(--vl-header-overlap, calc(var(--safe-area-inset-top, env(safe-area-inset-top, 0px)) + var(--view-header-height, 54px))) + 6px);
   margin-top: var(--vl-inset);
   height: calc(100% - var(--vl-inset));
   scroll-padding: 54px 0 100px;
 }
 .is-mobile .vl-find-list {
-  max-height: min(310px, calc(100dvh - 222px));
+  /* Leave a reachable strip of the book below results with the IME open. */
+  max-height: clamp(88px, 100cqh - 260px, 310px);
 }
 .is-mobile .vl-find-list button.vl-match {
   min-height: 44px;
@@ -855,15 +850,18 @@ button.vl-back {
   font-size: var(--font-ui-small);
   color: var(--text-muted);
 }
-.vl-find-list button.vl-match mark {
-  background: #ffe196;
-  color: #392700;
-  border-radius: 2px;
-  font-weight: 650;
+.vl-find-list button.vl-match mark,
+.vl-book ::highlight(vl-book-match) {
+  background-color: color-mix(in srgb, var(--color-yellow, #e9b643) 38%, transparent);
+  color: var(--text-normal);
 }
-.vl-pages [data-vl-target].vl-found {
-  outline: 2px solid var(--interactive-accent);
-  outline-offset: 2px;
+.vl-find-list button.vl-match mark {
+  border-radius: 2px;
+}
+/* Fallback for WebViews without CSS Highlights and normalized text. */
+.vl-pages article.vl-found-field h1 > a,
+.vl-pages [data-vl-target].vl-found-field {
+  background-color: color-mix(in srgb, var(--color-yellow, #e9b643) 22%, transparent);
   border-radius: 3px;
 }
 .is-mobile .vl-find {
@@ -875,9 +873,6 @@ button.vl-back {
 }
 .is-mobile .vl-result-title small {
   font-size: 12px;
-}
-.vl-pages.vl-search-open .vl-found {
-  outline-color: transparent;
 }
 
 /* Shared sense fields, including non-duplicate legacy Chinese definitions. */
@@ -2262,17 +2257,29 @@ body.is-mobile:has(.workspace-drawer-backdrop) :is(.vl-card, .vl-word-actions) {
 .vl-word-actions {
   position: fixed;
   z-index: var(--layer-popover, 100);
+  max-width: calc(100vw - 20px);
+}
+.vl-word-surface {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 3px;
   height: 44px;
-  max-width: calc(100vw - 20px);
   padding: 3px;
   box-sizing: border-box;
-  border: 1px solid var(--background-modifier-border);
   border-radius: 12px;
+}
+/* Obsidian supplies the material via .mod-raised. Keep the fallback below
+   host specificity, except on phones where the raised background alone
+   would otherwise apply even when floating navigation is off. */
+:where(.vl-word-surface),
+.is-phone:not(.is-floating-nav) .vl-word-surface {
+  border: 1px solid var(--background-modifier-border);
   background: var(--background-primary);
   box-shadow: var(--shadow-s);
+}
+.is-mobile.is-floating-nav .vl-word-surface {
+  border-radius: var(--view-header-action-radius, var(--navbar-radius, 12px));
 }
 .vl-word-actions.vl-outside-view { display: none; }
 .vl-word-actions.vl-desktop-corner { right: 20px; bottom: 84px; }
@@ -2291,8 +2298,22 @@ body.is-mobile:has(.workspace-drawer-backdrop) :is(.vl-card, .vl-word-actions) {
 .vl-quick .vl-card-body small { color: var(--text-muted); }
 
 
-::highlight(vl-picked) {
-  background-color: var(--text-highlight-bg);
+.vl-word-actions > .vl-tap-mark {
+  position: fixed;
+  pointer-events: none;
+  user-select: none;
+  border-radius: 3px;
+  background-color: rgba(241, 179, 32, 0.29);
+  box-shadow: inset 0 -2px rgba(191, 121, 0, 0.88);
+}
+.theme-dark .vl-word-actions > .vl-tap-mark {
+  background-color: rgba(255, 208, 83, 0.23);
+  box-shadow: inset 0 -2px rgba(255, 211, 103, 0.92);
+}
+@media (forced-colors: active) {
+  .vl-word-actions > .vl-tap-mark {
+    outline: 2px solid Highlight;
+  }
 }
 @media (min-width: 330px) {
   .is-mobile .vl-quick > .vl-actions { grid-template-columns: 0.7fr 1fr 1.3fr; }
@@ -2648,22 +2669,84 @@ body.is-hidden-nav .vl-basket-area.vl-native-basket > button.vl-badge {
   font-weight: 400;
   color: var(--text-muted);
 }
+/* Keep two independent surfaces. The clear button shares the input cell,
+   so typing never moves the scope selector or changes the input width. */
 .vl-book .vl-find {
   flex: 1 1 280px;
   min-width: 0;
-  padding: 3px 6px 3px 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(37%, 7em);
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.vl-book .vl-find > :is(span, input, button) {
+  grid-area: 1 / 1;
+}
+.vl-book .vl-find > span {
+  justify-self: start;
+  margin-inline-start: 10px;
+  pointer-events: none;
+  z-index: 1;
+  --icon-size: 16px;
+}
+.vl-book .vl-find > button {
+  justify-self: end;
+  margin-inline-end: 2px;
+  z-index: 1;
   border-radius: var(--radius-m, 8px);
-  background: var(--background-secondary);
-  border: 1px solid var(--background-modifier-border);
 }
-.vl-book .vl-find:focus-within {
-  border-color: var(--interactive-accent);
+.vl-book .vl-find > select.vl-scope {
+  grid-area: 1 / 2;
+  max-width: none;
+  width: 100%;
+  appearance: none;
+  background-image: none;
+  padding-inline: 10px 24px;
+  text-overflow: ellipsis;
 }
-.vl-book .vl-find select.vl-scope {
-  border-inline-start: 1px solid var(--background-modifier-border);
-  border-radius: 0;
-  background-color: transparent;
+.vl-book .vl-find::after {
+  content: '';
+  grid-area: 1 / 2;
+  justify-self: end;
+  margin-inline-end: 12px;
+  margin-block-end: 3px;
+  width: 6px;
+  height: 6px;
+  border: solid var(--text-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.vl-book .vl-find > input[type='search'] {
+  padding-inline: 34px 36px;
+}
+.vl-book .vl-find > input[type='search']:placeholder-shown {
+  padding-inline-end: 6px;
+}
+.vl-book .vl-find > :is(input[type='search'], select.vl-scope),
+.vl-book .vl-find > :is(input[type='search'], select.vl-scope):is(:hover, :focus, :active) {
+  height: 40px;
+  min-width: 0;
+  box-sizing: border-box;
   color: var(--text-normal);
+  background-color: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m, 8px);
+  box-shadow: none;
+  outline: none;
+  transition: none;
+  -webkit-tap-highlight-color: transparent;
+}
+body:not(.is-mobile) .vl-book .vl-find > :is(input[type='search'], select.vl-scope):focus-visible:not(:hover) {
+  outline: 1px solid var(--text-muted);
+  outline-offset: -2px;
+}
+@media (forced-colors: active) {
+  .vl-book .vl-find > :is(input[type='search'], select.vl-scope):focus {
+    outline: 2px solid Highlight;
+  }
 }
 .vl-book .vl-pages article {
   padding-block: clamp(16px, 3cqi, 24px);
