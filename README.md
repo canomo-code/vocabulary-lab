@@ -7,8 +7,11 @@ Vocabulary Lab helps you learn English from the notes you read in Obsidian. Save
 **Version 0.19.38** · Obsidian 1.14.4 or later · Chinese interface · Tested on Windows and Android · iOS untested
 
 <p align="center">
-  <img src="docs/images/card-switch.png" width="430" alt="The definition of river displayed beside its original sentence in Obsidian">
+  <img src="docs/images/android/menu.png" width="300" alt="Tap bank in a reading note to look it up, edit it, or keep a draft">
+  <img src="docs/images/android/book.png" width="300" alt="Review bank in the vocabulary book and return to its source paragraph">
 </p>
+
+*Android walkthrough · Select a word in a note, then review it in the vocabulary book. [See all ten screenshots](#手机图解).*
 
 ## Key features
 
@@ -21,7 +24,7 @@ Vocabulary Lab helps you learn English from the notes you read in Obsidian. Save
 
 1. In **Settings → Community plugins → Browse**, search for **Vocabulary Lab**, then install and enable it.
 2. Create two folders in your vault. Under **Settings → Vocabulary Lab → 目录与采集范围**, add `Reading` to **文稿来源** (sources) and choose `Words` for **词条保存到** (entry folder).
-3. In `Reading/Walk.md`, write *They sat on the bank of the river.* In Reading view, click or tap **bank**. For a phrase, select the full text.
+3. In `Reading/By the River.md`, write *They sat on the bank of the river.* In Reading view, click or tap **bank**. For a phrase, select the full text.
 4. Choose **收集并编辑** (collect and edit), enter *河岸* as the Chinese definition, and select **确认保存** (save).
 5. Run **打开词汇书** (open vocabulary book) from the command palette. Search for *河岸* and select **返回原文** (return to source) to revisit the paragraph.
 
@@ -75,6 +78,12 @@ Vocabulary Lab 是一款用于英文阅读和听力文稿学习的 Obsidian 插�
 
 **适用环境**　Obsidian 1.14.4 及以上版本，中文界面。已在 Windows 和 Android 上验证，iOS 尚未验证。
 
+## 手机图解
+
+[① 配置目录与选词](#首次收录) · [② 查词与保存](#从查词到保存) · [③ 词篓与回看](#选词和词篓) · [④ 检索与回跳](#词汇书与检索) · [⑤ 字段与样式](#字段与阅读外观)
+
+下文的手机截图来自 Android 上的 Obsidian 1.16.2 和 Vocabulary Lab 0.19.38。示例文稿为 *By the River*，截图中的 `Reading` 和 `Words` 放在 `Reading Lab/` 下，教程为方便演示省略这层父目录。查词演示使用模拟响应，未向外部 AI 服务发送文稿。点击图片可查看大图。
+
 ## 核心功能
 
 | 功能 | 阅读和复习时可以做什么 |
@@ -110,19 +119,37 @@ Vocabulary Lab 是一款用于英文阅读和听力文稿学习的 Obsidian 插�
 
 ## 首次收录
 
-以 **bank** 为例，先记录「河岸」这一义项。全程无需配置 AI 服务。
+以 **bank** 为例，先记录「河岸」这一义项。手动收录无需配置 AI 服务。
 
 1. 在库中新建 `Reading` 和 `Words` 两个文件夹。打开 **设置 → Vocabulary Lab → 目录与采集范围**，在「文稿来源」中添加 `Reading`，将「词条保存到」设为 `Words`。
-2. 在 `Reading/Walk.md` 中写入 *They sat on the bank of the river.*，切换到阅读视图。
+2. 在 `Reading/By the River.md` 中写入 *They sat on the bank of the river.*，切换到阅读视图。
 3. 单击或轻点 **bank**，选择 **收集并编辑**。在「中文释义」中填入「河岸」，核对原形与例句，点击 **确认保存**。
 4. 在命令面板运行 **打开词汇书**，搜索「河岸」。点击例句下的 **返回原文**，即可回到刚才的段落。
+
+<p align="center">
+  <img src="docs/images/android/settings.png" width="300" alt="在设置首页将文稿来源设为 Reading Lab/Reading，词条目录设为 Reading Lab/Words">
+  <img src="docs/images/android/menu.png" width="300" alt="轻点 bank，在原文旁选择查词、收集并编辑或放入词篓">
+</p>
+
+图中「文稿来源」决定哪些笔记可以选词，「词条保存到」决定新词条写入哪里。只想手动收录时，直接选 **收集并编辑** 即可。
+
+### 从查词到保存
+
+如果已经[配置 AI 服务](#ai-释义)，也可以先点 **查词**，看清这个词在句子里的意思，再决定是否收录。下面两张图展示同一次查词的模拟结果，以及将它带入收录卡片后的界面。
+
+<p align="center">
+  <img src="docs/images/android/lookup.png" width="300" alt="查词小窗显示 bank 的文中意思、原形、词性和双语释义，内容为模拟响应">
+  <img src="docs/images/android/capture.png" width="300" alt="收录卡片带入查词结果，原句中高亮 bank，底部可留草稿或确认保存">
+</p>
+
+在收录卡片中，「中文释义」填 **河岸**，供同一义项的例句共用。「文中意思」填 **他们坐下的那段河岸**，只说明这一次出现。点击 **留草稿** 可稍后继续，点击 **确认保存** 才会写入笔记。
 
 > [!IMPORTANT]
 > **确认保存会修改原文。** 插件将选词替换为指向本条例句的内部链接，保留原来的显示文字。段落已有块 ID 时沿用，缺少时补充。仅查词或放入词篓不会改写文稿。
 
 | 本例中的文件 | 用途 |
 | --- | --- |
-| `Reading/Walk.md` | 保留原句。悬停或轻点已收录的链接，可查看这一次出现对应的释义。 |
+| `Reading/By the River.md` | 保留原句。悬停或轻点已收录的链接，可查看这一次出现对应的释义。 |
 | `Words/VOC-bank.md` | 保存首次收录时间、各个义项、例句、文中意思及来源链接。可识别的行首时间码会随出处保留。 |
 | `Reading/00_Vocabulary.md` | 首次打开词汇书时创建的入口。阅读视图动态汇总独立词条，也可通过「词汇书保存到」指定入口目录。 |
 
@@ -142,7 +169,7 @@ They sat on the [[Words/VOC-bank#^ctx-a123|bank]] of the river. ^src-a123
 
 **文中意思** 他们坐下休息的河岸 ^ctx-a123
 
-[[Reading/Walk#^src-a123|返回原文]]
+[[Reading/By the River#^src-a123|返回原文]]
 ```
 
 </details>
@@ -164,6 +191,13 @@ They sat on the [[Words/VOC-bank#^ctx-a123|bank]] of the river. ^src-a123
 - 运行 **词篓与草稿** 可继续编辑。有多条草稿时，选择 **连续编辑** 即可逐条核对。运行 **打开词汇助手** 可在右侧栏查看草稿或打开词汇书。
 - 使用原生移动界面时，有草稿的文稿右下角会显示悬浮词篓，随导航栏收起和恢复。传统布局使用标题栏按钮。
 - 在 **选词与词篓** 中可调整菜单位置和悬浮词篓，手机上还可关闭「轻点单词唤起」。关闭「显示选词菜单」后，仍可通过编辑器右键菜单或命令面板操作。
+
+<p align="center">
+  <img src="docs/images/android/basket.png" width="300" alt="词篓中有 willow 和 lantern 两条草稿，可连续编辑或批量获取释义">
+  <img src="docs/images/android/popup.png" width="300" alt="轻点已保存的 bank 链接，离线查看文中意思，右下角词篓显示两条草稿">
+</p>
+
+图中的 **willow** 和 **lantern** 还在词篓里，右下角的数字 **2** 表示待处理的草稿数。**bank** 已保存，轻点带下划线的链接即可离线回看。选择「展开释义」查看更多字段，选择「打开词条」查看独立的 Markdown 笔记。
 
 ### 区分义项与例句
 
@@ -187,6 +221,13 @@ They sat on the [[Words/VOC-bank#^ctx-a123|bank]] of the river. ^src-a123
 
 词汇书按首次收录时间排列，追加例句不会改变词条位置。点击词头可打开独立笔记。再次运行 **打开词汇书** 会复用已打开的书页，并保留固定的笔记标签页。
 
+<p align="center">
+  <img src="docs/images/android/book.png" width="300" alt="词汇书按收录时间展示 bank 和 ferry，原句下方有返回原文链接">
+  <img src="docs/images/android/search.png" width="300" alt="搜索河岸，分别命中 bank 的中文释义与第一条例句的文中意思">
+</p>
+
+例如，输入 **河岸** 后，结果显示「共 2 项」。这两项来自同一个词条 **bank**。选择「中文释义」可定位到义项，选择「文中意思」可定位到具体例句。再点击例句下方的 **返回原文**，即可回到 *By the River* 中的原段落。
+
 - **检索全文**　可搜索词头、中英文释义、自定义字段、原文例句和文中意思。首次检索正文时会在本机建立索引，尚未滚动到的词条也能搜到。
 - **定位结果**　选择结果后，书页会跳到相应字段并短暂高亮。滚动正文会收起结果并保留关键词，滚动结果列表则可继续浏览。手机上向上滑动阅读时工具栏收起，向下滑动时恢复。
 - **保留静态目录**　在非空词汇书的阅读视图运行 **更新词汇书 Markdown 目录**，生成普通内部链接列表。新增词条后可再次运行命令。手写内容请放在 `<!-- vl-index -->` 与 `<!-- /vl-index -->` 标记之外。
@@ -204,6 +245,13 @@ They sat on the [[Words/VOC-bank#^ctx-a123|bank]] of the river. ^src-a123
 | 原文小窗字段 | 回看已收录的词时，哪些字段直接显示、展开后显示或隐藏。 |
 
 查词字段与收录字段均可拖动或使用箭头排序。在 **阅读外观** 中可展开预览，选择「双语研读」「简洁」「自定义」或「Obsidian 原样」。单词链接颜色同时应用于阅读视图和实时预览，清空后跟随主题。
+
+<p align="center">
+  <img src="docs/images/android/quick-fields.png" width="300" alt="查词字段设置显示五个默认字段，可拖动排序或用箭头移动">
+  <img src="docs/images/android/appearance.png" width="300" alt="阅读外观页面以 willow 为例，预览双语研读样式和例句排版">
+</p>
+
+想先看句中含义，可将「文中意思」移到查词字段首位。想调整词汇书的排版，可在「阅读外观」中点 **查看完整预览**，用同一条例句比较不同样式。
 
 如需导入样式，打开 **阅读外观 → 自定义样式文件 → 导入 / 导出**，选择 JSON 文件或粘贴[青玉示例](docs/jade.json)，点击 **应用**。应用后会替换本机当前库唯一的自定义样式，建议先导出备份。详见[样式导入手册](docs/样式导入.md)。
 
