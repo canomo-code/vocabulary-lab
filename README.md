@@ -1,222 +1,288 @@
 # Vocabulary Lab
 
-[Install from Obsidian](https://community.obsidian.md/plugins/vocabulary-lab) · [中文说明](#中文说明) · [Download 0.19.38](https://github.com/canomo-code/vocabulary-lab/raw/0.19.38/downloads/vocabulary-lab-0.19.38.zip) · [Report an issue](https://github.com/canomo-code/vocabulary-lab/issues)
+[中文说明](#中文说明) · [Install in Obsidian](https://community.obsidian.md/plugins/vocabulary-lab) · [Download ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.38/downloads/vocabulary-lab-0.19.38.zip) · [Release notes](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.38) · [Issues](https://github.com/canomo-code/vocabulary-lab/issues)
 
-Vocabulary Lab is an **Obsidian plugin for learning English while reading**. Save a word or phrase with its original sentence, group examples by meaning, and jump back to the paragraph where you found it. Search your vocabulary across notes or collect words in a basket to review later. The interface is in Chinese. Tested on Windows and Android.
+Vocabulary Lab helps you learn English from the notes you read in Obsidian. Save a word or phrase with its sentence, group examples by meaning, and follow each example back to its source paragraph. You can collect, edit, search, and review vocabulary offline without an account or API key.
 
-**[What’s new in 0.19.38](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.38)** · Manage folders on the settings home page and customize selection, AI, fields, and appearance in separate sections.
+**Version 0.19.38** · Obsidian 1.14.4 or later · Chinese interface · Tested on Windows and Android · iOS untested
 
-## Installation
+<p align="center">
+  <img src="docs/images/card-switch.png" width="430" alt="The definition of river displayed beside its original sentence in Obsidian">
+</p>
 
-Requires Obsidian 1.14.4 or later. Open the [community listing](https://community.obsidian.md/plugins/vocabulary-lab) and select **Add to Obsidian**, or go to **Settings → Community plugins → Browse** and search for **Vocabulary Lab**. Select **Install**, then **Enable**.
+## Key features
 
-To update, check for updates under **Community plugins** and select **Update** next to Vocabulary Lab. Update all devices before editing shared vocabulary notes.
+- **Local Markdown library.** Each headword has its own note. Each sense groups its definitions and examples. Hover over or tap a saved link to read the meaning for that occurrence offline.
+- **Quick lookup.** Check a word or phrase in place. By default, AI lookup shows the contextual meaning, base form, part of speech, and Chinese and English definitions. Choose which fields to request and carry the result into a draft.
+- **Manual or AI-assisted collection.** Add your own definitions, request suggestions for a single word, or process blank drafts in sequence. Choose from five styles, including technical terminology and literary analysis. Review each entry before saving.
+- **Searchable vocabulary book.** Find a word by its spelling, translation, or a fragment of the original sentence. Follow the source link back to the paragraph, with the timestamp retained for supported transcripts.
 
-### Manual installation
+## Quick start
 
-1. Download the [plugin ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.38/downloads/vocabulary-lab-0.19.38.zip) and extract the `vocabulary-lab` folder into `.obsidian/plugins/` inside your vault.
-2. Check that `main.js`, `styles.css` and `manifest.json` are directly inside `.obsidian/plugins/vocabulary-lab/`.
-3. Restart Obsidian and enable Vocabulary Lab under **Settings → Community plugins**. When updating, keep your existing `data.json`.
+1. In **Settings → Community plugins → Browse**, search for **Vocabulary Lab**, then install and enable it.
+2. Create two folders in your vault. Under **Settings → Vocabulary Lab → 目录与采集范围**, add `Reading` to **文稿来源** (sources) and choose `Words` for **词条保存到** (entry folder).
+3. In `Reading/Walk.md`, write *They sat on the bank of the river.* In Reading view, click or tap **bank**. For a phrase, select the full text.
+4. Choose **收集并编辑** (collect and edit), enter *河岸* as the Chinese definition, and select **确认保存** (save).
+5. Run **打开词汇书** (open vocabulary book) from the command palette. Search for *河岸* and select **返回原文** (return to source) to revisit the paragraph.
 
-## Usage
+**Saving changes the source note.** Vocabulary Lab creates `Words/VOC-bank.md`, links the original word to this particular example, and adds a block ID to the paragraph if needed. The link displays the original spelling.
 
-1. Create two folders in your vault, such as `Reading` and `Words`. Under **Settings → Vocabulary Lab → 目录与采集范围**, add `Reading` as a source (文稿来源) and select `Words` as the destination (词条保存到).
-2. In a note under `Reading`, write “A willow stood beside the river.” Select **willow**, choose **收集并编辑** (collect and edit), enter a definition, and click **确认保存** (save). In Reading view, tap a word on mobile or click it on desktop. Long-press to select a phrase on mobile.
-3. Saving creates `Words/VOC-willow.md` and turns the selected text into an internal link. The plugin adds a block ID to the source paragraph if needed. Choose **放入词篓** (add to basket) to defer editing without changing the source note.
-4. Run **打开词汇书** (open vocabulary book) from the command palette. Search for *willow* and click **返回原文** to revisit the original passage.
+When you read *The bank approved the loan*, save **bank** under a new sense, *银行*, in the same note. For *She works at a bank*, reuse *银行*. Editing that definition updates both examples. Editing one sentence or its contextual meaning affects only that occurrence.
 
-Under **选词与词篓 → 菜单位置**, choose **选区旁** (near the selection) or **所选段落旁** (outside the paragraph). If there is no room around the paragraph, the menu stays near the selection. Turn off **显示选词菜单** to use commands or the context menu instead.
+<details>
+<summary>Manual installation and updates</summary>
 
-Only notes in your configured source folders show the selection menu. You can start with a source folder alone. **查词** (AI lookup) checks your AI settings when requested. **收集并编辑** opens the editor, and **放入词篓** keeps a draft on this device without calling AI. Choose a destination before saving a vocabulary note. Drafts made without a destination bind to the first valid folder you configure for that source.
+Extract the [installation ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.38/downloads/vocabulary-lab-0.19.38.zip) into your vault’s `.obsidian/plugins/` folder. Check that `main.js`, `manifest.json`, and `styles.css` sit directly inside `.obsidian/plugins/vocabulary-lab/`. Restart Obsidian and enable the plugin.
 
-If an older source note shows a block ID in Reading view, run **修复当前文稿中显示的词汇块标识** to move trailing spaces before matching Vocabulary Lab block IDs in that note.
+For manual updates, disable the plugin, replace those three files, and keep `data.json`. Update every device before editing shared notes. Versions earlier than 0.19.0 cannot read the v3 entry format.
 
-**Removing an entry or its last example deletes the entire vocabulary note, including any handwritten additions.** Vocabulary Lab follows your Obsidian file deletion preference, which may permanently delete the file. Check the affected notes and copy any text you want to keep before confirming.
+</details>
 
-### Reading the vocabulary book
+## Collect and review
 
-Run **打开词汇书** from the command palette on desktop or mobile. On a phone, swipe up to continue reading and hide the toolbars. Swipe down toward earlier entries to bring back the controls and search box. The command reuses an open book and keeps pinned notes in place. Scroll the book to dismiss results and keep the query, or scroll inside the results to keep browsing them. Select a result to briefly highlight the matching text.
+| Action | What happens |
+| --- | --- |
+| **查词** · Look up | Request an AI definition. Close the result without changing your notes, or transfer it to the editor or basket. |
+| **收集并编辑** · Collect and edit | Check the headword, choose or create a sense, and review the sentence before saving. Automatic AI suggestions are off by default. |
+| **放入词篓** · Add to basket | Keep a draft on this device without calling AI or editing the source. Run **词篓与草稿** to resume. |
 
-Under **Settings → Vocabulary Lab → 阅读外观 → 单词链接颜色**, use the color picker or paste a hex code such as `#278A93` or `#39C`. Clear the field to follow the theme. Reading view and Live Preview share this preference on this device and vault.
+A source folder is enough for lookup and drafts. Choose an entry folder before saving. Enable **包含子目录** to include subfolders. Use **打开词汇助手** to review drafts in the sidebar or open the book.
 
-### Finding the basket
+The vocabulary book displays entries in order of first collection. Search headwords, Chinese and English definitions, custom fields, sentences, or contextual meanings. Select a result to highlight the match. Run **更新词汇书 Markdown 目录** in the nonempty book’s Reading view to create a static list of links you can use with the plugin disabled.
 
-On Obsidian’s native mobile interface, a basket appears at the lower right when you have drafts. It hides and returns with the navigation bar. In the right sidebar, select **词汇助手** to open the vocabulary book or review drafts without leaving the sidebar. You can also run **打开词汇助手** from the command palette.
+Under **字段管理**, configure AI lookup fields, extra fields for new senses, and the fields visible in the source popup separately. Under **阅读外观**, preview typography and colors or import a [JSON style](docs/jade.json).
 
-The classic layout keeps its header button. On desktop, if the header is unavailable, a small basket appears in the active note when you have drafts.
+> [!WARNING]
+> **撤回收录** removes a saved example or entry and restores the source text. Removing the last example or the entire entry deletes the whole vocabulary note, including handwritten additions. Obsidian’s deletion preference may allow permanent deletion. Copy anything you want to keep first.
 
-## Privacy and external services
+## Privacy and optional AI
 
-Manual collection, search and review work offline without an account. Optional AI lookup sends selected text, configured context (a paragraph by default), relevant definitions and any custom instructions to DeepSeek or the compatible endpoint you configure. The provider may require an account and charge for requests. Keys are stored using Obsidian SecretStorage. For custom services, use the final endpoint URL. Vocabulary Lab blocks redirects for these requests.
+Under **AI 释义**, configure DeepSeek or a compatible Chat Completions service. Use the final URL for custom services, as redirects are blocked for those requests. Obsidian SecretStorage stores your API key. Providers may require an account and charge for requests.
 
-You can choose a JSON style file outside the vault. Clicking **复制** in the style dialog writes the displayed JSON to your clipboard. The plugin does not read your clipboard or collect telemetry.
+- Lookup, requested suggestions, and batch processing send the selection and the context you choose. The default is the paragraph. You can switch to the selection alone, its sentence, or the current article. When editing an existing entry, only the current example is used as context, including unsaved changes. Selection-only mode omits the example.
+- Requests may include the proposed headword, existing senses, field names, and style preferences. **Any additional instructions are sent even in selection-only mode.** Review suggestions before saving.
+- Entries are Markdown files in your vault. Drafts may contain source text and are local to this device and vault. The plugin collects no telemetry. Style import reads a file you select, including files outside the vault. **复制** copies the displayed JSON without reading your clipboard.
+
+[Build from source](#build-from-source) · [Markdown format (Chinese)](docs/词条存储规范.md) · [Style guide (Chinese)](docs/样式导入.md)
+
+---
 
 ## 中文说明
 
-**在 Obsidian 里读英文、收生词，复习时回到第一次读到它的那句话。**
+[社区安装](https://community.obsidian.md/plugins/vocabulary-lab) · [下载 0.19.38 安装包](https://github.com/canomo-code/vocabulary-lab/raw/0.19.38/downloads/vocabulary-lab-0.19.38.zip) · [版本说明](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.38) · [安装与更新](#安装与更新) · [首次收录](#首次收录) · [AI 与隐私](#ai-与隐私) · [常见问题](#常见问题)
 
-[社区安装](https://community.obsidian.md/plugins/vocabulary-lab) · [下载 0.19.38 安装包](https://github.com/canomo-code/vocabulary-lab/raw/0.19.38/downloads/vocabulary-lab-0.19.38.zip) · [安装](#安装) · [第一次收词](#第一次收词) · [样式手册](docs/样式导入.md) · [反馈问题](https://github.com/canomo-code/vocabulary-lab/issues)
+Vocabulary Lab 是一款用于英文阅读和听力文稿学习的 Obsidian 插件。你可以在原文中收录单词和短语，按义项整理例句，复习时从每条例句返回对应段落。词条以 Markdown 笔记保存在当前库中，手动收录、编辑、检索和复习均可离线完成。
 
-**Obsidian 1.14.4+** · Windows / Android · 中文界面 · 作者 [Canomo](https://github.com/canomo-code)
+**适用环境**　Obsidian 1.14.4 及以上版本，中文界面。已在 Windows 和 Android 上验证，iOS 尚未验证。
 
-Vocabulary Lab 是一款用于英文精读和听力文稿学习的 **[Obsidian](https://obsidian.md/) 第三方插件**。在 Markdown 笔记中选中单词或短语，保存原句、词义和出处。再次读到这个词时，悬停或轻点链接，就能看到它在这句话里的意思。
+## 核心功能
 
-**[0.19.38 更新说明](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.38)** · 优化插件设置页面，可直接管理目录，分组调整选词、AI 释义、字段与阅读外观。
-
-手动收录、编辑、搜索和回看都可以离线使用。需要自动查词时，再接入自己的 AI 服务。
-
-<p align="center">
-  <img src="docs/images/card-switch.png" width="430" alt="在原文中展开 river 释义小窗，查看词性、文中意思和英文定义">
-</p>
-
-## 适合哪些场景
-
-| 你在做什么 | 可以怎样用 |
+| 功能 | 阅读和复习时可以做什么 |
 | --- | --- |
-| 精读英文小说或外刊 | 读到陌生搭配时先放进词篓，读完一节再集中整理，保留每次出现的原句。 |
-| 复习听力、播客或字幕文稿 | 将文字稿放入 Obsidian，收集短语。词条保留识别到的行首时间码，点「返回原文」跳回对应段落。 |
-| 阅读论文、教材或技术文档 | 把术语的通用定义和当前文献中的含义分开记录，添加音标、常用搭配或专业备注。 |
-| 整理一词多义 | 在同一篇词条下分别保存不同义项。同义项可关联多条例句，复习时比较不同出处。 |
+| [本地词汇库](#本地词汇库) | 每个词头对应一篇 Markdown 笔记。按义项归类不同文章中的例句，保留原词、原句、出处和收录时间。 |
+| [快速查词](#快速查词) | 在原文旁查看 AI 给出的文中意思、原形、词性和中英文释义。看完即可关闭，也可以带着结果继续收录。 |
+| [单词与短语收录](#首次收录) | 选中单词或完整短语，手动填写或采用 AI 建议。保存后，原文和例句可以双向跳转。 |
+| [词篓与草稿](#选词和词篓) | 先在本机暂存生词，读完再逐条编辑。可为多条空白草稿批量获取释义。 |
+| [AI 释义](#ai-释义) | 根据阅读材料选择释义风格，控制发送给服务商的原文范围，逐项核对建议。 |
+| [词汇书与检索](#词汇书与检索) | 按首次收录顺序浏览。即使忘了单词拼写，也可以用中文释义或记得的一段例句找回原文。 |
+| [字段与阅读外观](#字段与阅读外观) | 分别设置查词、收录和回看时的字段，调整排版与链接颜色，导入或导出阅读样式。 |
 
-例如，你在两篇文章里读到 **bank**。第一次是 *She went to the bank to deposit a check.*，第二次是 *They sat on the bank of the river.*。两次都收进 `VOC-bank.md`，分别建立「银行」和「河岸」两个义项。以后再遇到 *a bank account*，选择已有的「银行」义项即可追加例句。每处原文都能打开对应的解释。
+### 本地词汇库
 
-## 安装
+词汇信息直接写入你指定的库内文件夹。以 `VOC-bank.md` 为例，一篇笔记可以同时保存「河岸」和「银行」两个义项。每个义项有自己的词性、释义和常用搭配，每条例句则单独记录这个词在当时的含义和出处。
 
-打开 [Obsidian 社区插件页](https://community.obsidian.md/plugins/vocabulary-lab)，点击 **Add to Obsidian**，或在 **设置 → 第三方插件 → 浏览** 搜索 **Vocabulary Lab**，安装并启用。以后在 **第三方插件** 中检查更新，找到 Vocabulary Lab 后点击更新。
+**已收录的词可以离线回看。** 在原文中悬停或轻点词汇链接，释义小窗会显示对应例句的内容，无需再次请求 AI。词汇书直接读取这些笔记，无需另外维护一份词表。
 
-### 手动安装与更新
+## 安装与更新
 
-1. 下载 [vocabulary-lab-0.19.38.zip](https://github.com/canomo-code/vocabulary-lab/raw/0.19.38/downloads/vocabulary-lab-0.19.38.zip)。GitHub 的 **Code → Download ZIP** 下载的是源码。
-2. 解压，把整个 `vocabulary-lab` 文件夹放进目标库的 `.obsidian/plugins/`。Android 文件管理器可能需要先开启「显示隐藏文件」。更改过 Obsidian 配置目录的用户请使用实际路径。
-3. 重新加载 Obsidian，在 **设置 → 第三方插件** 中启用 **Vocabulary Lab**。若插件未出现，请检查是否多套了一层同名目录。
+在 **设置 → 第三方插件 → 浏览** 中搜索 **Vocabulary Lab**，安装并启用。后续可在「第三方插件」中检查更新。
 
-```text
-你的仓库/
-└── .obsidian/
-    └── plugins/
-        └── vocabulary-lab/
-            ├── main.js
-            ├── manifest.json
-            └── styles.css
+<details>
+<summary>手动安装与版本兼容性</summary>
+
+1. 下载上方的插件安装包。GitHub 的 **Code → Download ZIP** 提供的是源码。
+2. 解压后将 `vocabulary-lab` 文件夹放入当前库的 `.obsidian/plugins/`。如已更改配置目录，请使用实际路径。Android 设备可能需要开启「显示隐藏文件」。
+3. 确认 `main.js`、`manifest.json` 和 `styles.css` 直接位于 `.obsidian/plugins/vocabulary-lab/` 下，重启 Obsidian 并启用插件。
+
+手动更新时，先停用插件，替换上述三个文件，保留原有的 `data.json`，再重新启用。0.19.0 之前的版本无法识别 v3 词条。多端共用同一库时，请先更新所有设备。旧版词条可继续使用，插件不会批量改写旧笔记。
+
+</details>
+
+## 首次收录
+
+以 **bank** 为例，先记录「河岸」这一义项。全程无需配置 AI 服务。
+
+1. 在库中新建 `Reading` 和 `Words` 两个文件夹。打开 **设置 → Vocabulary Lab → 目录与采集范围**，在「文稿来源」中添加 `Reading`，将「词条保存到」设为 `Words`。
+2. 在 `Reading/Walk.md` 中写入 *They sat on the bank of the river.*，切换到阅读视图。
+3. 单击或轻点 **bank**，选择 **收集并编辑**。在「中文释义」中填入「河岸」，核对原形与例句，点击 **确认保存**。
+4. 在命令面板运行 **打开词汇书**，搜索「河岸」。点击例句下的 **返回原文**，即可回到刚才的段落。
+
+> [!IMPORTANT]
+> **确认保存会修改原文。** 插件将选词替换为指向本条例句的内部链接，保留原来的显示文字。段落已有块 ID 时沿用，缺少时补充。仅查词或放入词篓不会改写文稿。
+
+| 本例中的文件 | 用途 |
+| --- | --- |
+| `Reading/Walk.md` | 保留原句。悬停或轻点已收录的链接，可查看这一次出现对应的释义。 |
+| `Words/VOC-bank.md` | 保存首次收录时间、各个义项、例句、文中意思及来源链接。可识别的行首时间码会随出处保留。 |
+| `Reading/00_Vocabulary.md` | 首次打开词汇书时创建的入口。阅读视图动态汇总独立词条，也可通过「词汇书保存到」指定入口目录。 |
+
+<details>
+<summary>查看原文和词条之间的 Markdown 链接</summary>
+
+保存后，原文中的链接指向词条内的具体例句。以下示例简写了块 ID。
+
+```markdown
+They sat on the [[Words/VOC-bank#^ctx-a123|bank]] of the river. ^src-a123
 ```
 
-**手动更新**时先停用，替换上面三个文件后重新启用。保留原来的 `data.json`。多设备用户请先更新所有设备，0.19.0 之前的版本无法识别新版 v3 词条。旧版词条仍可继续使用，不会自动批量改写。
+词条中的例句保留原句，并通过段落块 ID 链回原文。以下为词条节选。
 
-## 阅读词汇书
+```markdown
+> They sat on the bank of the river.
 
-在命令面板搜索 **打开词汇书**。桌面和手机均可使用。已打开的词汇书会复用原标签页，固定的笔记会保留。手机上手指向上滑继续阅读时，上下栏自动收起。手指向下滑回看前文时，导航和搜索栏回到屏幕上。
+**文中意思** 他们坐下休息的河岸 ^ctx-a123
 
-在 **设置 → Vocabulary Lab → 阅读外观 → 单词链接颜色** 使用选色器，或粘贴 `#278A93`、`#39C` 等十六进制色值。清空或重置即可跟随主题。阅读模式和实时预览共用本机当前库的配色。
+[[Reading/Walk#^src-a123|返回原文]]
+```
 
-## 第一次收词
+</details>
 
-从一篇练习笔记开始，不需要配置 API Key。
+## 收录与整理
 
-1. 在库内新建两个文件夹 `Reading` 和 `Words`。打开 **设置 → Vocabulary Lab → 目录与采集范围**，把「文稿来源」设为 `Reading`，「词条保存到」设为 `Words`。
-2. 在 `Reading/Walk.md` 写下 *A willow stood beside the river.*，切换到阅读视图。
-3. 在电脑上单击 **willow**，或在手机上轻点这个词。选择 **收集并编辑**，填入中文释义「柳树」、词性「noun」和文中意思「河边的一棵柳树」，点 **确认保存**。
-4. 打开命令面板，运行 **Vocabulary Lab: 打开词汇书**。也可以在插件设置顶部点「创建并打开」。找到 *willow*，点「返回原文」检查出处。
+### 选词和词篓
 
-保存后，库中会出现这些笔记。
+在阅读视图中单击或轻点英文单词即可唤起菜单。收录短语时，选中完整短语，手机上可长按后调整选区。
 
-| 文件 | 内容 |
+| 菜单操作 | 使用方式 |
 | --- | --- |
-| `Reading/Walk.md` | 选中的词变成指向本次语境的内部链接，显示文字仍为 willow。段落缺少块 ID 时会补一个。 |
-| `Words/VOC-willow.md` | 词条正文，含首次收录时间、释义、原句、文中意思和来源链接。 |
-| `Reading/00_Vocabulary.md` | 第一次打开词汇书时创建的入口。在阅读模式中动态汇总词条。可另选保存目录。 |
+| **查词** | 使用已配置的 AI 服务查询所选字段。直接关闭不留草稿，也可将结果转入收录卡片或词篓。 |
+| **收集并编辑** | 核对原形，选择已有义项或新增义项，确认后写入词条和原文。默认手动填写。 |
+| **放入词篓** | 在本机暂存选词、原句及位置，不发起 AI 请求。适合读完一节后集中整理。 |
 
-> **保存会修改原文。** 如果只想临时查看释义，可用「查词」。如果想读完再决定，可用「放入词篓」。这两种操作本身都不会改写文稿。
+只设置「文稿来源」即可查词和暂存。保存前需指定词条目录。未绑定目录的草稿会关联到为该来源首次配置的有效词条目录，之后更换目录不会迁移已有草稿。
 
-## 阅读、整理与复习
+- 运行 **词篓与草稿** 可继续编辑。有多条草稿时，选择 **连续编辑** 即可逐条核对。运行 **打开词汇助手** 可在右侧栏查看草稿或打开词汇书。
+- 使用原生移动界面时，有草稿的文稿右下角会显示悬浮词篓，随导航栏收起和恢复。传统布局使用标题栏按钮。
+- 在 **选词与词篓** 中可调整菜单位置和悬浮词篓，手机上还可关闭「轻点单词唤起」。关闭「显示选词菜单」后，仍可通过编辑器右键菜单或命令面板操作。
 
-### 选择合适的收集方式
+### 区分义项与例句
 
-| 操作 | 会发生什么 | 何时使用 |
-| --- | --- | --- |
-| 查词 | 调用已配置的 AI，显示所选字段。可把结果带到收录卡片或词篓。直接关闭不留下草稿。 | 只想弄懂眼前这句话 |
-| 收集并编辑 | 打开卡片，核对原形、义项和例句。确认后写入词条和原文。 | 想马上记下一条用法 |
-| 放入词篓 | 在本机保存选词、原句和位置，不触发 AI 请求。打开词篓可连续编辑。 | 想保持阅读节奏，稍后批量整理 |
+再次读到 *The bank approved the loan.* 时，为 **bank** 选择 **＋ 新增义项**，填入「银行」。下次遇到 *She works at a bank.*，选择已有的「银行」即可追加例句。三条例句都保存在 `VOC-bank.md`，每处原文链接分别指向自己的例句。
 
-在「选词与词篓 → 菜单位置」中选择「选区旁」或「所选段落旁」。段落周围空间不足时，菜单会回到选区旁。关闭「显示选词菜单」后，仍可通过命令或右键菜单采集。
+在原文小窗中点击 **编辑词条**，或在词条笔记中运行 **编辑当前词条**。用左右箭头切换例句，保存前核对影响范围。
 
-只有指定来源内的文稿会显示选词菜单。只选来源即可查词和暂存草稿。确认保存词条前需选择「词条保存到」。未指定目录时留下的草稿会绑定到为该来源首次设置的有效目录，之后更换目录不会转移已有草稿。
-
-手机默认轻点英文词显示菜单，可在「选词与词篓 → 轻点单词唤起」关闭。短语请选中完整范围。电脑还可以使用右键菜单或命令面板。文稿来源支持多个目录，子文件夹需开启「包含子目录」。
-
-### 打开词篓
-
-- 使用原生移动界面时，有草稿的文稿会在右下角显示词篓，随导航栏一起收起和恢复。可在插件设置中隐藏该按钮。
-- 在右侧栏的视图菜单选择「词汇助手」，或运行「打开词汇助手」。点击「词篓」可在侧栏查看和编辑草稿，点击「打开词汇书」可在正文区阅读词汇书。
-- 传统布局沿用文稿标题栏的词篓。电脑上若标题栏不可用，有草稿时会在当前文稿右下角显示小词篓。
-
-### 修改释义与例句
-
-点小窗里的「编辑词条」或词头旁的铅笔，用左右箭头切换例句。**文中意思和例句**只影响这一次出现，**词性、中英文释义和附加字段**会影响共用该义项的例句。保存前可查看受影响数量。
+| 修改内容 | 影响范围 |
+| --- | --- |
+| 例句、文中意思 | 仅当前这一次出现。例如可注明第二句中的银行是贷款审批方。 |
+| 词性、中英文释义、附加字段 | 共用该义项的所有例句。修改「银行」的英文释义不会影响「河岸」。 |
 
 <p align="center">
-  <img src="docs/images/entry-editor.png" width="640" alt="willow 词条编辑器，当前为第 2 条例句，共享释义会影响 3 条例句">
+  <img src="docs/images/entry-editor.png" width="640" alt="词条编辑器显示当前例句的位置和共用该义项的例句数量">
 </p>
 
-「撤回收录」可选择当前例句或整个词条。撤回时原文链接恢复为普通文字，仅清理能确认由本次收录生成且未被共用的块标识。**撤回最后一条例句或整个词条时，整篇词条笔记（含手写内容）会按 Obsidian 的删除偏好处理，可能永久删除。** 请先核对确认框列出的文稿和次数，另存需要保留的手写内容。
+> [!WARNING]
+> **撤回收录** 可针对当前例句或整个词条。撤回会将对应的原文链接恢复为普通文字，只清理能确认由插件生成且未共用的块标识。**撤回最后一条例句或整个词条会删除整篇词条笔记，包括手写内容。** 删除遵循 Obsidian 的文件删除偏好，可能永久删除。请先另存需要保留的内容。
 
-### 修复旧文稿中的块标识
+## 词汇书与检索
 
-如果阅读视图里露出旧版写入的 `^src-…`，请在该文稿运行命令「Vocabulary Lab: 修复当前文稿中显示的词汇块标识」。命令只调整段末标识后的空白，并要求同段有匹配的词条链接。打开或导入文稿不会触发修复。源码模式仍可看到用于返回原文的块 ID。
+词汇书按首次收录时间排列，追加例句不会改变词条位置。点击词头可打开独立笔记。再次运行 **打开词汇书** 会复用已打开的书页，并保留固定的笔记标签页。
 
-### 翻阅词汇书
+- **检索全文**　可搜索词头、中英文释义、自定义字段、原文例句和文中意思。首次检索正文时会在本机建立索引，尚未滚动到的词条也能搜到。
+- **定位结果**　选择结果后，书页会跳到相应字段并短暂高亮。滚动正文会收起结果并保留关键词，滚动结果列表则可继续浏览。手机上向上滑动阅读时工具栏收起，向下滑动时恢复。
+- **保留静态目录**　在非空词汇书的阅读视图运行 **更新词汇书 Markdown 目录**，生成普通内部链接列表。新增词条后可再次运行命令。手写内容请放在 `<!-- vl-index -->` 与 `<!-- /vl-index -->` 标记之外。
 
-- 词汇书按首次收录顺序排列，追加例句不改变位置。点击词头可打开独立词条。
-- 可搜索词头、中文释义、英文释义、自定义字段、例句和文中意思。首次正文搜索在本机建立索引，尚未滚动到的词也能搜到。
-- 滚动正文会收起搜索结果并保留关键词，点回搜索框即可继续。滚动结果列表不会退出搜索。选择结果后，正文会短暂标出匹配文字。
-- 在非空词汇书的阅读视图运行「更新词汇书 Markdown 目录」，可以生成原生链接列表，停用插件后仍能浏览。手写内容请放在 `vl-index` 标记之外。
+停用插件后，词条、例句、来源链接和已生成的静态目录仍可阅读。动态词汇书与释义小窗需要启用插件。
 
-## 个性化设置
+## 字段与阅读外观
 
-在 Obsidian 设置中搜索「模型」「采集范围」「词条」或「查词」，点击搜索结果即可定位对应选项。
+在 **设置 → Vocabulary Lab** 首页可查看词汇书路径、搜索并选择目录。目录搜索会显示匹配数量并高亮关键词。也可在 Obsidian 设置中搜索「查词」「模型」等关键词，直接打开对应选项。
 
-- **字段管理 → 收录字段**支持添加音标、语域、常用搭配等预设，也可创建自己的标签。调整模板不会删除旧笔记中的字段。
-- **查词字段**决定向 AI 请求哪些字段及其显示顺序。**原文小窗字段**则决定已收录词条中哪些字段直接显示、展开后显示或隐藏。
-- **阅读外观**提供双语研读、简洁、自定义和 Obsidian 原样。可单独调整词头、释义、例句的颜色与字号。
+| 字段管理 | 控制内容 |
+| --- | --- |
+| 查词字段 | 即时查词向 AI 请求的字段及显示顺序。 |
+| 收录字段 | 新义项的附加信息。可添加音标、常用搭配等预设或自定义字段。调整模板不会删除旧笔记中的字段。 |
+| 原文小窗字段 | 回看已收录的词时，哪些字段直接显示、展开后显示或隐藏。 |
 
-想试试自定义样式？打开[青玉示例](docs/jade.json)，复制 JSON 到「设置 → Vocabulary Lab → 阅读外观 → 自定义样式文件 → 导入 / 导出」，点击「应用」。也可以选择 JSON 文件导入。每台设备有一个自定义槽位，替换前可先导出备份。详见[样式开发与导入手册](docs/样式导入.md)。
+查词字段与收录字段均可拖动或使用箭头排序。在 **阅读外观** 中可展开预览，选择「双语研读」「简洁」「自定义」或「Obsidian 原样」。单词链接颜色同时应用于阅读视图和实时预览，清空后跟随主题。
 
-## 网络、费用和文件访问
+如需导入样式，打开 **阅读外观 → 自定义样式文件 → 导入 / 导出**，选择 JSON 文件或粘贴[青玉示例](docs/jade.json)，点击 **应用**。应用后会替换本机当前库唯一的自定义样式，建议先导出备份。详见[样式导入手册](docs/样式导入.md)。
 
-- 手动收录、编辑和复习可离线使用，无需注册插件账号。插件不含广告或使用情况遥测。
-- AI 查词及释义建议会向你配置的服务发送请求。默认地址为 `https://api.deepseek.com`，也可指定兼容 Chat Completions 的服务。服务商可能要求注册账号、提供 API 密钥并按用量收费。发送内容和范围见下文。
-- 词条和来源文稿保存在当前库内。导入样式时可读取你主动选择的库外 JSON 文件，导出时由系统处理下载或复制到剪贴板。样式文件无需上传。只有点击「复制」才将编辑框中的样式文本写入剪贴板，插件不会读取剪贴板。
+## AI 释义
 
-## AI 查词与隐私
+在 **设置 → Vocabulary Lab → AI 释义 → 模型与接口设置** 中核对服务地址与模型，保存自己的 API Key。默认服务地址为 `https://api.deepseek.com`，也可使用兼容 Chat Completions 的服务。自定义地址需包含服务要求的路径前缀（如 `/v1`），插件会补齐 `/chat/completions`。第三方接口不跟随重定向，请填写可直接访问的地址。更换地址后需重新保存密钥。
 
-AI 功能可选。在「AI 释义」中核对服务地址和模型，保存自己的 API Key。支持兼容 Chat Completions 的服务。密钥交给 Obsidian SecretStorage 保存，接口用量及费用由所选服务决定。自定义服务不跟随重定向，请填写可直接访问的最终地址。
+### 快速查词
 
-可选择词典、简明、用法、专业或文学方向的释义风格，也可补充个人要求。切换风格时看到的是本地示例。收录时可逐项采用 AI 建议，核对后再保存。
+选中单词或短语，点击 **查词**，或运行命令 **AI 查词**。例如，在 *They sat on the bank of the river.* 中查询 **bank**，可通过「文中意思」判断这里指的是河岸。
+
+默认查词字段包括文中意思、原形、词性、中文释义和英文释义。只想快速理解文章时，可在 **字段管理 → 查词字段** 中仅保留文中意思和中文释义。学习固定搭配时，可添加「相关短语」或自定义字段。
+
+- **关闭** 后不会创建词条或草稿。
+- **收集并编辑** 会带入已有结果，未请求的字段可自行补充。**放入词篓** 则保留结果供稍后整理。
+- 选词、语境、字段和服务设置一致时，五分钟内可复用完整查词结果。「当前文章正文」模式不复用结果。
+
+### 收录、批量释义与修订
+
+| 场景 | 使用方法 |
+| --- | --- |
+| 收录新词 | 在收录卡片中手动获取建议。开启「采集时自动获取」后，直接编辑新词时自动请求建议。此选项默认关闭。 |
+| 集中处理草稿 | 在词篓中点击「AI 批量释义」，按当前范围逐条处理未编辑的空白草稿。关闭词篓会停止后续请求。每条草稿仍需确认保存。 |
+| 修改已有词条 | 在编辑卡片中获取建议，逐项选择要采用的内容。修改共享释义前，请核对受影响的例句数量。 |
+
+可以选择 **标准（词典）**、**专业术语**、**文学赏析**、**通俗易懂** 或 **用法与搭配**。切换风格时显示本地示例，不调用模型，也不会改写已有词条。若有特定要求，可在「补充提示词」中填写，例如「请用简明中文解释物理术语，并注明常用单位」。
 
 <p align="center">
-  <img src="docs/images/ai-style.png" width="630" alt="文学赏析风格示例，结合河流溢出河岸的句子解释 banks">
+  <img src="docs/images/ai-style.png" width="630" alt="文学赏析风格的本地预览，展示 banks 在原句中的含义">
 </p>
 
-| 发送范围 | 适用情况 |
+AI 可能误判原形、义项或专业术语。请结合原文核对后再保存。
+
+## AI 与隐私
+
+在 **AI 释义 → 发送的原文范围** 中设置查词和采集时提供的上下文。处理敏感材料时，可关闭自动获取并全程手动收录。
+
+| 发送范围 | 提供给模型的原文 |
 | --- | --- |
-| 仅选中的词或短语 | 不发送原文上下文，需自行判断文中意思。 |
-| 所在句或所在段落 | 默认使用所在段落。希望缩小范围时可以改为所在句。 |
-| 当前文章正文 | 适合依赖全文理解的内容，发送前请检查全文是否适合交给第三方服务。 |
+| 仅选中的词或短语 | 不附带上下文。跳过「文中意思」和「相关短语」，建议保留「中文释义」。 |
+| 所在句 | 选词所在的句子，最多 4,000 个字符。 |
+| 所在段落（默认） | 当前自然段或时间戳段落，最多 4,000 个字符。 |
+| 当前文章正文 | 当前文稿正文，排除开头的笔记属性，不展开其他笔记，最多 24,000 个字符。 |
 
-请求还可能包含候选原形、已有义项、字段名和补充提示词。**即使选择仅发送选词，非空补充提示词也会发送。** 请勿在其中填写密钥或私人信息。自动获取默认关闭。使用敏感文稿时，可以完全手动收录。
+编辑已有词条时，最多附带卡片中的当前例句，包括尚未保存的修改。选择「仅选中的词或短语」时不附带例句。
 
-## 数据与常见问题
+**原文范围只控制上下文。** 请求还可能包含候选原形、已有义项及其中英文释义、词性、字段名和释义风格。非空的补充提示词会随每次请求发送，即使选择了仅发送选词。请勿在提示词中写入密钥或私人信息。
 
-**停用插件后还能看到单词吗？** 可以。词条保存在本地 Markdown 文件中，普通链接和例句仍可阅读。动态词汇书和悬浮卡片需要插件运行。草稿、外观、服务配置等按设备保存。详见[词条存储规范](docs/词条存储规范.md)。
+- **服务与费用**　密钥由 Obsidian SecretStorage 保存。服务商可能要求注册账号并按用量收费。停止请求无法撤回已经发送的内容。
+- **本机数据**　目录和字段等配置保存在插件的 `data.json` 中。草稿可能包含原文，草稿、阅读外观和 AI 服务偏好按设备和库保存。同步词条笔记时，请勿假定这些本机数据也会同步。
+- **文件与剪贴板**　插件不收集使用情况遥测。导入样式可读取你主动选择的库外 JSON 文件。点击「复制」才会将样式文本写入剪贴板，插件不会读取剪贴板。
 
-**为什么选中单词没有菜单？** 请确认文稿位于已配置的来源目录，词条目录存在，且没有选到链接或代码。先在普通英文段落试用「采集词汇」命令。词条目录不能等于文稿来源或包含文稿来源。
+## 常见问题
 
-**提示词条已保存，原文链接尚未补齐怎么办？** 保留原草稿，确认原文没有被移动或改写，再用「补齐链接」重试。不要重新创建同一笔记录。
+**为什么选词后没有菜单？**
 
-**可以手动编辑词条吗？** 可以补充笔记。请保留受管区块的注释、固定标签、空行与块 ID，建议用编辑卡片修改结构化字段。多端使用时请避免同时修改同一词条，跨设备同步冲突尚未验证。
+确认「显示选词菜单」已开启，文稿位于指定来源内。可添加多个来源，子文件夹需开启「包含子目录」。词条目录、`Backup` 目录、`VOC-*.md` 和 `00_Vocabulary.md` 均不参与采集。请在普通英文段落中选择未链接的文字，尝试运行「采集词汇」。
 
-## 从源码构建
+**为什么可以查词，却不能保存？**
 
-安装 Node.js 和 npm 后，在仓库根目录运行以下命令。
+确认「词条保存到」已指向现有文件夹。词条目录不能与来源目录相同，也不能是来源目录的上级。若更换目录后看不到旧草稿，请恢复原来的来源和词条目录再核对。
+
+**词条已保存，原文链接尚未补齐怎么办？**
+
+请保留原草稿，确认原文未被移动或改写，再点击「补齐链接」重试，避免重复收录。
+
+**阅读视图中出现 `^src-…` 怎么办？**
+
+在受影响的旧文稿中运行「修复当前文稿中显示的词汇块标识」。命令仅调整同段存在匹配词汇链接的段末标识周围的空白。源码模式中可见块 ID 属于正常现象。
+
+**可以直接修改 Markdown 词条吗？**
+
+可在插件管理的区块之外补充笔记。请保留结构化注释、固定标签、空行与块 ID，优先通过编辑卡片修改字段。修改词条中的例句不会改写来源文稿。多端同步冲突尚未验证，请避免在多台设备上同时编辑同一词条。详见[词条存储规范](docs/词条存储规范.md)。
+
+## Build from source
+
+With Node.js and npm installed, run the following commands at the repository root. The offline tests use fixtures and mock responses. No API key is required.
+
+安装 Node.js 和 npm 后，在仓库根目录运行以下命令。离线测试使用虚构数据和模拟响应，无需真实密钥。
 
 ```sh
 npm ci
@@ -224,10 +290,14 @@ npm test
 npm run build
 ```
 
-构建产物位于 `dist/vocabulary-lab/`，将该目录复制到测试库的插件目录即可。单元测试使用虚构数据和模拟响应，不需要真实 API Key。
+Copy `dist/vocabulary-lab/` into the plugin directory of a test vault.
 
-如需[提交问题](https://github.com/canomo-code/vocabulary-lab/issues)，请附上 Obsidian 版本、插件版本、操作系统、复现步骤和脱敏后的示例。请勿上传密钥、完整配置或私人笔记。
+将构建生成的 `dist/vocabulary-lab/` 复制到测试库的 `.obsidian/plugins/` 下即可。
 
-## 许可协议
+## Support · 问题反馈
+
+[Open an issue](https://github.com/canomo-code/vocabulary-lab/issues) with the plugin version, Obsidian version, operating system, steps to reproduce, and a minimal example with personal details removed.
+
+[提交问题](https://github.com/canomo-code/vocabulary-lab/issues)时，请注明插件版本、Obsidian 版本、操作系统、复现步骤及脱敏示例。请勿上传 API Key、完整配置或私人笔记。
 
 [MIT License](LICENSE) · Copyright © 2026 Canomo
