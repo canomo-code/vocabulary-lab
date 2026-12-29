@@ -162,3 +162,34 @@ export function positionCard(
     if (compact) style.overflowY = 'auto'
   }
 }
+
+export function wordMenuPosition(
+  word: DOMRect,
+  block: DOMRect | undefined,
+  pane: DOMRect,
+  bounds: { top: number; bottom: number },
+  width: number,
+  height: number,
+  handles: boolean,
+) {
+  const { top, bottom } = bounds
+  if (word.bottom < top || word.top > bottom || bottom - top < height) return
+  const min = pane.left + gap
+  const max = pane.right - width - gap
+  const left = clamp((word.left + word.right - width) / 2, min, max)
+  const fits = (y: number) => y >= top && y + height <= bottom
+  const below = word.bottom + (handles ? 34 : 10)
+  const above = word.top - height - (handles ? 72 : 10)
+  if (block?.height) {
+    const after = Math.max(block.bottom + gap, handles ? below : word.bottom + gap)
+    const before = Math.min(block.top - gap - height, handles ? above : word.top - gap - height)
+    const nearEnd = block.bottom - word.bottom <= word.top - block.top
+    const y = (nearEnd ? [after, before] : [before, after]).find(fits)
+    if (y !== undefined) return { left, top: y }
+    const side = [block.right + gap, block.left - width - gap].find((x) => x >= min && x <= max)
+    if (side !== undefined)
+      return { left: side, top: clamp((word.top + word.bottom - height) / 2, top, bottom - height) }
+  }
+  const y = [below, above, word.bottom + gap, word.top - height - gap].find(fits)
+  if (y !== undefined) return { left, top: y }
+}

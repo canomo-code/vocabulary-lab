@@ -4,7 +4,7 @@ import { isElement, shell } from './layout'
 import { registerAssistant } from './assistant-view'
 import { basketMode, saveBasketMode } from './mobile-basket'
 import { quickSettings } from './quick-fields'
-import { readingBounds } from './card-position'
+import { readingBounds, wordMenuPosition } from './card-position'
 import { presets } from './presets'
 import { Book } from './book'
 import { Appearance } from './appearance'
@@ -46,11 +46,11 @@ type Pick = {
 declare const INSTALL_BUILD: boolean
 const installBuild = typeof INSTALL_BUILD !== 'undefined' && INSTALL_BUILD
 export default class Lab extends Plugin {
-  cfg: Config & { mobileChoice?: boolean } = {
+  cfg: Config = {
     sources: [],
     folder: '',
     recursive: false,
-    button: 'bottom',
+    button: 'float',
   }
   sections = new WeakMap<Element, () => import('obsidian').MarkdownSectionInformation | null>()
   button?: HTMLElement
@@ -108,8 +108,9 @@ export default class Lab extends Plugin {
     this.cfg.fields = Array.isArray(this.cfg.fields)
       ? [...new Set(this.cfg.fields.filter((k) => typeof k === 'string' && validLabel(k)))]
       : []
-    if (Platform.isAndroidApp && this.cfg.button === 'bottom' && !this.cfg.mobileChoice)
-      this.cfg.button = 'float'
+    const previous: unknown = this.cfg.button
+    if (previous === 'off') this.cfg.showMenu = false
+    this.cfg.button = previous === 'paragraph' ? 'paragraph' : 'float'
     this.flow = new Flow(this)
     this.appearance = new Appearance(this)
     this.book = new Book(this)
@@ -242,7 +243,7 @@ export default class Lab extends Plugin {
   pickWord(e: MouseEvent) {
     const v = this.current()
     if (
-      this.cfg.button === 'off' ||
+      this.cfg.showMenu === false ||
       (Platform.isMobile && this.cfg.mobileTap === false) ||
       !this.ok(v) ||
       v.getMode() !== 'preview' ||
@@ -375,7 +376,7 @@ export default class Lab extends Plugin {
     }
     this.last = p
     this.when = Date.now()
-    if (this.cfg.button === 'off') return
+    if (this.cfg.showMenu === false) return
     if (this.button && this.button.ownerDocument !== doc) {
       this.button.remove()
       this.button = undefined
@@ -410,49 +411,27 @@ export default class Lab extends Plugin {
     const b = this.button,
       rect = p.rect
     this.markTappedWord(b, p.tapRects)
-    b.removeClass('vl-outside-view', 'vl-desktop-corner')
+    b.removeClass('vl-outside-view')
     b.removeAttribute('style')
-    const viewportWidth = b.win.innerWidth
-    const width = b.offsetWidth
-    const mobile = Platform.isMobile
-    const { top: ceiling, bottom: edge } = readingBounds(p.v.contentEl, mobile)
-    if ((p.tapRects || this.cfg.button === 'float') && rect && rect.height) {
-      const left = Math.max(
-        10,
-        Math.min(viewportWidth - width - 10, (rect.left + rect.right) / 2 - width / 2),
-      )
-      const below = rect.bottom + (mobile && !p.tapRects ? 34 : 10)
-      const above = rect.top - (mobile && !p.tapRects ? 116 : 54)
-      const block = p.tapRects ? p.paragraph?.getBoundingClientRect() : undefined
-      const choices = block
-        ? [block.bottom + 8, block.top - 52].filter(
-            (t) =>
-              t >= ceiling &&
-              t + 44 <= edge &&
-              Math.min(Math.abs(t - below), Math.abs(t - above)) < 90,
-          )
-        : []
-      let top =
-        choices.sort((a, b) => Math.abs(a + 22 - rect.top) - Math.abs(b + 22 - rect.top))[0] ??
-        below
-      if (top + 44 > edge) {
-        if (above >= ceiling) top = above
-        else {
-          top = rect.top - 50
-        }
-      }
-      if (rect.bottom < ceiling || rect.top > edge || top < ceiling || top + 44 > edge) {
-        b.addClass('vl-outside-view')
-        return
-      }
-      b.style.left = left + 'px'
-      b.style.top = top + 'px'
-    } else if (mobile) {
-      b.style.left = viewportWidth / 2 - width / 2 + 'px'
-      b.style.top = Math.max(0, edge - 56) + 'px'
-    } else {
-      b.addClass('vl-desktop-corner')
+    const pane = p.v.contentEl
+    const bounds = readingBounds(pane, Platform.isMobile)
+    const position = rect?.height
+      ? wordMenuPosition(
+          rect,
+          this.cfg.button === 'paragraph' ? p.paragraph?.getBoundingClientRect() : undefined,
+          pane.getBoundingClientRect(),
+          bounds,
+          b.offsetWidth,
+          b.offsetHeight,
+          Platform.isMobile && !p.tapRects,
+        )
+      : { left: (b.win.innerWidth - b.offsetWidth) / 2, top: bounds.bottom - b.offsetHeight }
+    if (!position) {
+      b.addClass('vl-outside-view')
+      return
     }
+    b.style.left = position.left + 'px'
+    b.style.top = position.top + 'px'
   }
   // The menu owns the marks, so closing it also clears every wrapped fragment.
   // No text-node edits, native selection handles or WebView Highlight dependency.
@@ -577,11 +556,17 @@ class Panel extends PluginSettingTab {
         ),
         { name: '包含子目录', control: { type: 'toggle', key: 'recursive' } },
         {
-          name: '采集入口',
+          name: '显示选词菜单',
+          desc: '关闭后仍可使用命令或右键菜单采集。',
+          control: { type: 'toggle', key: 'showMenu' },
+        },
+        {
+          name: '选词菜单位置',
+          desc: '「选区旁」紧邻所选文字。「所选段落旁」优先避开整段，空间不足时靠近所选文字。',
           control: {
             type: 'dropdown',
             key: 'button',
-            options: { bottom: '底部按钮', float: '选区旁按钮', off: '仅命令或菜单' },
+            options: { float: '选区旁', paragraph: '所选段落旁' },
           },
         },
         {
@@ -633,6 +618,8 @@ class Panel extends PluginSettingTab {
         return basketMode(l.app) === 'hidden' ? 'hidden' : 'auto'
       case 'mobileTap':
         return l.cfg.mobileTap !== false
+      case 'showMenu':
+        return l.cfg.showMenu !== false
       case 'button':
         return l.cfg.button
       case 'recursive':
@@ -648,10 +635,11 @@ class Panel extends PluginSettingTab {
       l.flow.badges()
       return
     }
-    if (key === 'button' && (value === 'bottom' || value === 'float' || value === 'off')) {
-      c.button = value
-      c.mobileChoice = true
-    } else if ((key === 'mobileTap' || key === 'recursive') && typeof value === 'boolean')
+    if (key === 'button' && (value === 'float' || value === 'paragraph')) c.button = value
+    else if (
+      (key === 'mobileTap' || key === 'recursive' || key === 'showMenu') &&
+      typeof value === 'boolean'
+    )
       c[key] = value
     else return
     await this.saveConfig(key === 'recursive')

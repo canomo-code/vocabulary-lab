@@ -2282,7 +2282,6 @@ body.is-mobile:has(.workspace-drawer-backdrop) :is(.vl-card, .vl-word-actions) {
   border-radius: var(--view-header-action-radius, var(--navbar-radius, 12px));
 }
 .vl-word-actions.vl-outside-view { display: none; }
-.vl-word-actions.vl-desktop-corner { right: 20px; bottom: 84px; }
 .vl-word-actions button {
   width: auto;
   height: 36px;

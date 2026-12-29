@@ -111,3 +111,16 @@ assert.equal(api.readingBounds(mobileView, true).bottom, 572)
 assert.equal(removed, 3)
 delete global.getComputedStyle
 console.log('PASS: raised mobile navigation, header and compact long paragraph')
+const menu = (block, word = rect(140, 300, 200, 320), handles = false) =>
+  api.wordMenuPosition(word, block, rect(0, 0, 400, 800), { top: 80, bottom: 700 }, 180, 44, handles)
+const paragraph = { ...rect(20, 110, 380, 550), height: 440 }
+assert.deepEqual(menu(), { left: 80, top: 330 })
+assert.equal(menu(paragraph).top, 558)
+assert.equal(menu({ ...paragraph, top: 160, bottom: 680 }).top, 108)
+assert.equal(menu({ ...paragraph, bottom: 720 }).top, 330)
+assert.equal(menu({ ...paragraph, bottom: 720, right: 190 }).left, 198)
+assert.equal(menu(undefined, undefined, true).top, 354)
+assert.equal(menu(undefined, rect(350, 650, 390, 670)).top, 596)
+assert.equal(menu(undefined, rect(350, 650, 390, 670)).left, 212)
+assert.equal(menu(paragraph, rect(130, 710, 190, 730)), undefined)
+console.log('PASS: word menu selection, paragraph, gutters, handles and viewport edges')

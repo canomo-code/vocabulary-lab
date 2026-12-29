@@ -22,7 +22,8 @@ export type Config = {
   bookFolder?: string
   folder: string
   recursive: boolean
-  button: 'bottom' | 'float' | 'off'
+  button: 'float' | 'paragraph'
+  showMenu?: boolean
 }
 function safeFolder(p: string, exists: (p: string) => boolean) {
   return (
