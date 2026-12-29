@@ -86,6 +86,15 @@ const run = async (keys, result, opts = {}, app, context) => {
   await run(six, full, {}, app)
   assert.equal(sent.length, start + 8)
   console.log('PASS: six-field exact reuse, independent copies, invalidation, incomplete results')
+  const defaults = ['meaning', 'lemma', 'pos', 'zh', 'en']
+  for (const fields of [defaults, ['zh']]) {
+    const before = sent.length
+    await run(fields, full, {}, app)
+    assert.equal((await run(fields, {}, {}, app)).out.zh, '去')
+    assert.equal(sent.length, before + 1)
+    api.resetSuggestions(app)
+  }
+  console.log('PASS: default and single-field lookups reuse complete answers')
   const original = require('../fixtures/style-prompts-0.18.1.json')
   assert.deepEqual(Object.keys(api.explanationStyles), Object.keys(original))
   const base = await run(undefined, { lemma: 'go', meaning: '回去' })

@@ -22,8 +22,7 @@ export function cardFieldSettings(
   configured: string[],
   save: () => void,
 ) {
-  const panel = el.createEl('details', { cls: 'vl-card-settings' })
-  panel.createEl('summary', { text: '原文释义小窗' })
+  const panel = el.createDiv('vl-card-settings')
   panel.createEl('p', {
     cls: 'setting-item-description',
     text: '每个字段可选显示位置。小窗沿用阅读外观，词头始终显示。',

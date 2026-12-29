@@ -320,9 +320,17 @@ export class Appearance {
     p.appendText('.')
     preview.createSpan({ text: '他们坐在柳树下。' })
     this.previewFields(el)
+    const expand = el.createEl('button', { cls: 'vl-preview-toggle' })
+    const showPreview = (full: boolean) => {
+      preview.toggleClass('vl-compact-preview', !full)
+      expand.setAttribute('aria-expanded', String(full))
+      expand.setText(full ? '收起预览' : '查看完整预览')
+    }
+    showPreview(false)
+    expand.onclick = () => showPreview(preview.hasClass('vl-compact-preview'))
     const change = () => {
       custom.hidden = o.style !== 'custom'
-      preview.hidden = o.style === 'plain'
+      expand.hidden = preview.hidden = o.style === 'plain'
       this.l.book?.restyle()
       const card = this.l.flow.menu?.querySelector<HTMLElement>('.vl-card-body')
       if (card) {
@@ -355,7 +363,7 @@ export class Appearance {
           }),
         ),
       )
-    el.insertBefore(exchange.settingEl, custom)
+    exchange.settingEl.addClass('vl-exchange')
     if (Object.keys(o.overrides ?? {}).length)
       new Setting(custom)
         .setName('文件中的分区样式')

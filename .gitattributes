@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.zip binary
 *.png binary
+# The release workflow compares this file byte for byte with the ZIP.
+/styles.css -text diff whitespace=cr-at-eol

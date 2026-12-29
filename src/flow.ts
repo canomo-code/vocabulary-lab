@@ -143,7 +143,10 @@ export class Flow {
     )
     {
       const observer = new MutationObserver(this.scheduleBadges)
-      observer.observe(this.app.workspace.containerEl.ownerDocument.body, { attributes: true, attributeFilter: ['class', 'style'] })
+      observer.observe(this.app.workspace.containerEl.ownerDocument.body, {
+        attributes: true,
+        attributeFilter: ['class', 'style'],
+      })
       this.l.register(() => observer.disconnect())
       this.l.registerDomEvent(window, 'resize', this.scheduleBadges)
     }
@@ -298,8 +301,12 @@ export class Flow {
   private createModal(owner: Document = this.app.workspace.containerEl.ownerDocument) {
     // Android may keep a hidden native sidebar active after it closes.
     // Modal chooses its document in the constructor, before open().
-    if (Platform.isMobile && activeDocument !== owner &&
-        (activeDocument.body.hasClass('is-sidebar-web-view') || owner.body.hasClass('is-sidebar-web-view')))
+    if (
+      Platform.isMobile &&
+      activeDocument !== owner &&
+      (activeDocument.body.hasClass('is-sidebar-web-view') ||
+        owner.body.hasClass('is-sidebar-web-view'))
+    )
       owner.defaultView?.dispatchEvent(new Event('focus'))
     return new Modal(this.app)
   }
@@ -313,7 +320,9 @@ export class Flow {
     m.modalEl.addClass('vl-basket')
     const items = this.drafts.filter((d) => this.usable(d))
     if (!items.length)
-      m.contentEl.createEl('p', { text: '词篓还是空的。点选文中的词，再选「放入词篓」。' })
+      m.contentEl.createEl('p', {
+        text: '词篓还是空的。点选文中的词，再选「放入词篓」。',
+      })
     else {
       const bar = m.contentEl.createDiv('vl-basket-actions')
       if (items.length > 1)
@@ -387,7 +396,11 @@ export class Flow {
       row.createSpan({ cls: 'vl-basket-word', text: d.word })
       const state = row.createSpan({ cls: 'vl-basket-state' })
       const preview = row.createSpan({ cls: 'vl-basket-preview' })
-      if (multipleSources) row.createSpan({ cls: 'vl-basket-file', text: d.path.split('/').pop() })
+      if (multipleSources)
+        row.createSpan({
+          cls: 'vl-basket-file',
+          text: d.path.split('/').pop(),
+        })
       setIcon(row.createSpan('vl-basket-icon'), 'pencil')
       return () => {
         state.setText(d.status)
@@ -444,6 +457,7 @@ export class Flow {
     mode: 'lookup' | 'edit' | 'basket' | 'auto' = 'auto',
     rect?: DOMRect,
     paragraph?: Element | null,
+    freshText?: string,
   ) {
     if (!this.l.enabled || !this.l.selectable(path)) return
     const old = this.existing(path, h)
@@ -471,7 +485,7 @@ export class Flow {
       status: '草稿',
       edited: false,
     }
-    if (mode === 'lookup') return this.quick(d, rect, paragraph)
+    if (mode === 'lookup') return this.quick(d, rect, paragraph, freshText)
     this.collect(d, mode)
   }
   private collect(d: Draft, mode: 'auto' | 'edit' | 'basket') {
@@ -495,7 +509,7 @@ export class Flow {
     } else this.edit(d, undefined, mode === 'edit' && this.service.enabled && d.status === '草稿')
   }
   private lookupController?: AbortController
-  private async quick(d: Draft, rect?: DOMRect, paragraph?: Element | null) {
+  private async quick(d: Draft, rect?: DOMRect, paragraph?: Element | null, freshText?: string) {
     this.hide()
     this.resultNotice?.hide()
     const view = this.l.current()
@@ -505,7 +519,10 @@ export class Flow {
     this.pinned = true
     const body = card.createDiv('vl-card-body')
     body.createEl('strong', { text: d.word })
-    const status = body.createEl('p', { text: '正在查词…', attr: { role: 'status' } })
+    const status = body.createEl('p', {
+      text: '正在查词…',
+      attr: { role: 'status' },
+    })
     const actions = card.createDiv('vl-actions')
     const position = () => {
       if (rect?.height) positionCard(card, pane, rect, undefined, Platform.isMobile, paragraph)
@@ -560,13 +577,15 @@ export class Flow {
         retry()
       }
     }, suggestionTimeout(this.service))
-    ac.signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true })
+    ac.signal.addEventListener('abort', () => window.clearTimeout(timer), {
+      once: true,
+    })
     const retry = () => {
       btn(body, '重试', () => void this.quick(d, rect, paragraph))
       position()
     }
     try {
-      const result = await this.suggestCapture(d, ac.signal, undefined, keys)
+      const result = await this.suggestCapture(d, ac.signal, undefined, keys, freshText)
       if (this.menu !== card || ac.signal.aborted || !this.usable(d)) return
       Object.assign(d, result, { status: '待确认', lookupKeys: keys })
       status.remove()
@@ -589,6 +608,7 @@ export class Flow {
     signal: AbortSignal,
     alive = () => this.usable(d) && !signal.aborted,
     quick?: string[],
+    freshText?: string,
   ) {
     const revision = this.serviceRevision
     const current = () => revision === this.serviceRevision && alive()
@@ -604,7 +624,9 @@ export class Flow {
         (v): v is MarkdownView =>
           v instanceof MarkdownView && v.file === source && v.getMode() === 'source',
       )
-    const text = view ? view.editor.getValue() : await this.app.vault.read(source)
+    // Only the initial preview lookup arrives synchronously from show() with a verified read.
+    // An open editor wins. Retries and draft requests always resolve the source anew.
+    const text = view ? view.editor.getValue() : (freshText ?? (await this.app.vault.read(source)))
     const line = text.split(/\r?\n/)[d.row]
     const before = projection(d.line),
       after = line && projection(line)
@@ -713,7 +735,10 @@ export class Flow {
     const fragment = createFragment()
     const row = fragment.createDiv('vl-saved')
     const action = undo ? '保存' : '撤回'
-    row.createSpan({ text: '已' + action + ' · ' + lemma, attr: { title: lemma } })
+    row.createSpan({
+      text: '已' + action + ' · ' + lemma,
+      attr: { title: lemma },
+    })
     const notice = new Notice(fragment, 0)
     notice.messageEl.addClass('vl-saved-message')
     notice.containerEl.addClass('vl-saved-notice')
@@ -841,7 +866,10 @@ export class Flow {
     ) => {
       const box = host.createEl('label')
       box.createSpan({ text: label })
-      const input = box.createEl('textarea', { attr: { rows: '1' }, placeholder })
+      const input = box.createEl('textarea', {
+        attr: { rows: '1' },
+        placeholder,
+      })
       input.dataset.key = key
       input.value = value
       ui.observe(input)
@@ -1080,7 +1108,9 @@ export class Flow {
       async () => {
         if (busy || !this.usable(d)) return
         if (!d.folder || !this.inScope(d.path)) {
-          status.setText('草稿已留在词篓。请在 Vocabulary Lab 设置中选择「词条保存到」，再从词篓打开并保存。')
+          status.setText(
+            '草稿已留在词篓。请在 Vocabulary Lab 设置中选择「词条保存到」，再从词篓打开并保存。',
+          )
           return
         }
         if (!d.lemma.trim()) {
@@ -1180,7 +1210,9 @@ export class Flow {
       if (v.getMode() === 'source') {
         const cm = (
           v.editor as typeof v.editor & {
-            cm?: { posAtCoords(coords: { x: number; y: number }): number | null }
+            cm?: {
+              posAtCoords(coords: { x: number; y: number }): number | null
+            }
           }
         ).cm
         const offset = cm?.posAtCoords?.({ x: ev.clientX, y: ev.clientY })
@@ -1254,10 +1286,7 @@ export class Flow {
       mainDoc,
       'scroll',
       (e) => {
-        if (
-          isNode(e.target) &&
-          (e.target === mainDoc || l.current()?.contentEl.contains(e.target))
-        )
+        if (isNode(e.target) && (e.target === mainDoc || l.current()?.contentEl.contains(e.target)))
           this.hide()
       },
       true,
@@ -1576,18 +1605,35 @@ export class Flow {
       return false
     }
   }
+  settingsSummary() {
+    const svc = this.service
+    return [
+      this.ready() ? '已配置' : '未配置',
+      sourceRanges[svc.range || 'paragraph'].label,
+      svc.enabled ? '自动' : '手动',
+    ].join(' · ')
+  }
   settings(el: HTMLElement, inline = false, onSaved?: () => void) {
     const svc = this.service
     const options = el.createEl('details', { cls: 'vl-service' })
-    const summary = options.createEl('summary', { text: svc.model + ' · 接口设置' })
+    const summary = options.createEl('summary', {
+      text: svc.model + ' · 接口设置',
+    })
     const status = el.createDiv('vl-status')
     const line = new Setting(el).setName('API Key').setClass('vl-key-row')
     let off = () => {}
-    const keyField = line.controlEl.createEl('input', { type: 'password', cls: 'vl-key' })
+    const keyField = line.controlEl.createEl('input', {
+      type: 'password',
+      cls: 'vl-key',
+    })
     keyField.autocomplete = 'off'
     const sync = () => {
       keyField.placeholder = this.ready() ? '已配置 · 输入可更换' : '粘贴 API Key'
-      summary.setText((svc.model || '模型') + ' · 接口设置')
+      summary.setText(
+        inline
+          ? (svc.model || '模型') + ' · 接口设置'
+          : '接口配置 · ' + (svc.model || '未设置模型'),
+      )
     }
     const commit = () => {
       if (!keyField.value.trim()) return
@@ -1651,8 +1697,14 @@ export class Flow {
               ? ' 官方 DeepSeek Flash 会开启轻量思考，等待时间和用量会增加。'
               : ''),
         )
-        const example = style.descEl.createDiv('vl-style-example')
-        example.createEl('small', { text: '示例 · The river overflowed its banks.' })
+        const details = style.descEl.createEl('details', {
+          cls: 'vl-style-preview',
+        })
+        details.createEl('summary', { text: '查看释义示例' })
+        const example = details.createDiv('vl-style-example')
+        example.createEl('small', {
+          text: '示例 · The river overflowed its banks.',
+        })
         example.createDiv({ text: option.example })
       }
       style.addDropdown((d) => {
@@ -1703,7 +1755,7 @@ export class Flow {
       describe()
       // Keep the DOM and reading order aligned: label, control, explanation.
       for (const row of [style, preference, scope]) row.controlEl.after(row.descEl)
-      new Setting(el)
+      const automatic = new Setting(el)
         .setName('采集时自动获取')
         .setDesc('直接编辑新词时自动预览 AI 建议。放入词篓时不发送请求。')
         .addToggle((t) => {
@@ -1720,6 +1772,40 @@ export class Flow {
             this.saveService()
           })
         })
+
+      // Keep inline setup unchanged. Organize the full settings page by task.
+      const serviceGroup = el.createDiv('vl-ai-group')
+      serviceGroup.createEl('h3', {
+        text: '模型服务',
+        cls: 'vl-ai-group-heading',
+      })
+      serviceGroup.append(options, status)
+      options.insertBefore(line.settingEl, options.querySelector('.setting-item'))
+
+      const privacyGroup = el.createDiv('vl-ai-group')
+      privacyGroup.createEl('h3', {
+        text: '获取与隐私',
+        cls: 'vl-ai-group-heading',
+      })
+      privacyGroup.append(automatic.settingEl, scope.settingEl)
+
+      const preferenceGroup = el.createDiv('vl-ai-group')
+      preferenceGroup.createEl('h3', {
+        text: '释义偏好',
+        cls: 'vl-ai-group-heading',
+      })
+      preferenceGroup.append(style.settingEl)
+      const preferenceDetails = preferenceGroup.createEl('details', {
+        cls: 'vl-ai-preference-details',
+      })
+      const preferenceSummary = preferenceDetails.createEl('summary')
+      const updatePreferenceSummary = () =>
+        preferenceSummary.setText('补充提示词 · ' + (svc.preference?.trim() ? '已设置' : '未设置'))
+      updatePreferenceSummary()
+      preferenceDetails.append(preference.settingEl)
+      preference.settingEl
+        .querySelector('textarea')
+        ?.addEventListener('input', updatePreferenceSummary)
     }
     sync()
   }

@@ -1,25 +1,21 @@
-## 选词菜单位置
+## 优化插件设置页面
 
-修复了轻点单词时菜单位置设置不生效的问题。现在，桌面单击、手机轻点和手动划选文字均使用同一项位置设置。
+打开 **设置 → Vocabulary Lab**，即可查看词汇书路径、添加文稿来源或更换词条保存目录。搜索目录时会显示匹配数量并高亮关键词，点击「关闭」、点按外部或按 Esc 即可收起列表。
 
-在 **设置 → Vocabulary Lab → 采集范围 → 选词菜单位置** 中选择以下任一方式。
+- **选词与词篓**集中管理选词方式、菜单位置和悬浮词篓。
+- **AI 释义**将接口配置、发送范围和释义偏好分组，修复手机上 API Key 输入框过窄的问题。
+- **字段管理**分开设置即时查词、收录和原文小窗的字段。查词和收录字段支持拖动或使用箭头排序。
+- **阅读外观**支持展开完整预览。子页面增加过渡动画，并遵循系统的减少动态效果偏好。输入框和下拉框使用更柔和的焦点提示。
 
-- **选区旁**（默认）将菜单放在所选文字附近。
-- **所选段落旁**优先将菜单放在段落上方或下方，便于对照上下文。上下空间不足时，菜单会尝试使用段落两侧的留白。若四周均无足够空间，菜单会回到选区旁。
+本版还改进了重复查词时对完整结果的复用。最低支持 Obsidian 1.14.4，升级时保留现有配置。
 
-### 升级说明
+## Improved plugin settings
 
-原「底部按钮」和「选区旁按钮」均迁移至「选区旁」。原「仅命令或菜单」对应独立开关 **显示选词菜单**，升级后该开关保持关闭。命令面板和右键菜单中的采集功能仍可使用。
+Open **Settings → Vocabulary Lab** to see the vocabulary book path, add sources, or change the entry folder. Folder search now highlights matches and shows a result count. Close the picker with the Close button, a tap outside, or Esc.
 
-## Selection menu placement
+- **Selection and basket** groups selection gestures, menu placement, and the floating basket.
+- **AI definitions** separates connection settings, shared context, and definition preferences. The API key input now fits the available space on phones.
+- **Fields** keeps lookup, saved entry, and popup preferences separate. Drag lookup and entry fields or use the arrows to reorder them.
+- **Appearance** offers an expandable preview. Page transitions respect reduced motion preferences, and inputs and dropdowns have a subtler focus indicator.
 
-Fixed an issue where tapping a word ignored the menu position setting. Desktop clicks, mobile taps and manual text selections now use the same setting.
-
-Choose a position under **Settings → Vocabulary Lab → 采集范围 → 选词菜单位置**.
-
-- **选区旁** (default) places the menu near the selected text.
-- **所选段落旁** keeps the paragraph visible by placing the menu above or below it. If neither position fits, the menu tries the side margins before falling back to the selection.
-
-### Upgrading
-
-Both the former bottom button and near-selection button settings map to **选区旁**. If you previously chose commands and menus only, the new **显示选词菜单** toggle stays off. You can still collect words from the command palette and the context menu.
+Repeated lookups can also reuse complete results more often. Requires Obsidian 1.14.4 or later. Existing settings are preserved.

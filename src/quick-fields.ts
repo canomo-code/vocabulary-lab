@@ -1,6 +1,7 @@
-import { Notice, Setting, setIcon } from 'obsidian'
+import { Notice, Setting } from 'obsidian'
+import { fieldEditor } from './field-editor'
 import { Config, validLabel } from './core'
-import { presets } from './presets'
+import { presets, presetFor } from './presets'
 import type { Suggestion } from './ai'
 
 const labels = new Map([
@@ -41,17 +42,11 @@ export function renderQuick(body: HTMLElement, keys: string[], result: Suggestio
 }
 
 export function quickSettings(el: HTMLElement, cfg: Config, save: () => void) {
-  const box = el.createEl('details', { cls: 'vl-quick-settings' })
-  const summary = box.createEl('summary')
+  const box = el.createDiv('vl-quick-settings')
   box.createEl('p', {
     cls: 'setting-item-description',
-    text: '查词时只向 AI 请求选中的字段，按顺序显示，略过空值和重复内容。仅发送选词时不请求文中意思和相关短语。',
+    text: '只向 AI 请求已启用的字段，按顺序显示，略过空值和重复内容。仅发送选词时不请求文中意思和相关短语。',
   })
-  const selected = box.createDiv('vl-quick-selected')
-  box.createEl('small', { text: '点选添加或移除' })
-  const options = box.createDiv('vl-quick-options')
-  const custom = new Setting(box).setName('自定义查词字段')
-  let input: HTMLInputElement
   const change = (keys: string[]) => {
     if (!keys.length) {
       new Notice('请至少保留一个查词字段')
@@ -61,45 +56,20 @@ export function quickSettings(el: HTMLElement, cfg: Config, save: () => void) {
     draw()
     save()
   }
-  const draw = () => {
-    const keys = quickKeys(cfg)
-    summary.setText('查词显示 · ' + keys.length + ' 项')
-    selected.empty()
-    options.empty()
-    keys.forEach((key, i) => {
-      const row = selected.createDiv('vl-quick-item')
-      row.createSpan({ text: label(key) })
-      const action = (icon: string, title: string, fn: () => void) => {
-        const b = row.createEl('button', {
-          cls: 'clickable-icon',
-          attr: { 'aria-label': title + label(key), title },
-        })
-        setIcon(b, icon)
-        b.onclick = fn
-      }
-      if (i > 0)
-        action('arrow-up', '上移', () => {
-          keys.splice(i, 1)
-          keys.splice(i - 1, 0, key)
-          change(keys)
-        })
-      action('x', '移除', () => change(keys.filter((k) => k !== key)))
-    })
-    const all = new Set([
+  const draw = fieldEditor(box, {
+    quick: true,
+    keys: () => quickKeys(cfg),
+    choices: () => [
       ...labels.keys(),
       ...presets.map(([n]) => 'extra:' + n),
       ...(cfg.fields || []).map((n) => 'extra:' + n),
-      ...keys,
-    ])
-    for (const key of all) {
-      const on = keys.includes(key)
-      const b = options.createEl('button', {
-        text: label(key),
-        attr: { 'aria-pressed': String(on) },
-      })
-      b.onclick = () => change(on ? keys.filter((k) => k !== key) : [...keys, key])
-    }
-  }
+    ],
+    label,
+    hint: (key) => presetFor(label(key))?.[3],
+    change,
+  })
+  const custom = new Setting(box).setName('自定义查词字段')
+  let input: HTMLInputElement
   const add = () => {
     const name = input.value.trim().replace(/\s+/g, ' ')
     const keys = quickKeys(cfg)
@@ -124,6 +94,5 @@ export function quickSettings(el: HTMLElement, cfg: Config, save: () => void) {
   })
   custom.addButton((b) => b.setButtonText('添加').onClick(add))
   box.createEl('button', { text: '恢复默认字段' }).onclick = () => change([...defaults])
-  draw()
   return draw
 }

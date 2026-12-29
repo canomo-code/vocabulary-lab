@@ -413,7 +413,7 @@ export async function suggest(
   }
   let cache: Recent | undefined
   let signature = ''
-  if (lookup && lookup.enabled.size + names.length >= 6 && service.range !== 'article') {
+  if (lookup && service.range !== 'article') {
     cache = recent.get(app) ?? new Map()
     recent.set(app, cache)
     signature = JSON.stringify([url, service.range, lemma, opts.body])

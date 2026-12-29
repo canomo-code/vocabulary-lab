@@ -3,7 +3,10 @@ import { wordLinks } from './word-links'
 import { isElement, shell } from './layout'
 import { registerAssistant } from './assistant-view'
 import { basketMode, saveBasketMode } from './mobile-basket'
-import { quickSettings } from './quick-fields'
+import { pageLink, type Page } from './settings-page'
+import { fieldEditor } from './field-editor'
+import { styleOptions } from './styles'
+import { quickKeys, quickSettings } from './quick-fields'
 import { readingBounds, wordMenuPosition } from './card-position'
 import { presets } from './presets'
 import { Book } from './book'
@@ -85,9 +88,7 @@ export default class Lab extends Plugin {
     selectable(this.cfg, path, this.dir)
   dir = (p: string) => this.app.vault.getAbstractFileByPath(p) instanceof TFolder
   ok = (v: MarkdownView | null): v is MarkdownView =>
-    !!v &&
-    !!v.file &&
-    this.selectable(v.file.path)
+    !!v && !!v.file && this.selectable(v.file.path)
   current = () => this.app.workspace.getActiveViewOfType(MarkdownView)
   reset = () => {
     if (this.refreshFrame !== undefined) window.cancelAnimationFrame(this.refreshFrame)
@@ -359,7 +360,9 @@ export default class Lab extends Plugin {
     }
   }
   refresh(pick?: Pick) {
-    const doc = (pick?.v ?? this.current())?.contentEl.ownerDocument ?? this.app.workspace.containerEl.ownerDocument
+    const doc =
+      (pick?.v ?? this.current())?.contentEl.ownerDocument ??
+      this.app.workspace.containerEl.ownerDocument
     if (this.flow.menu || doc.querySelector('.modal-container')) return
     const p = pick || this.capture()
     if (!p && this.last?.tapRects) return
@@ -487,7 +490,14 @@ export default class Lab extends Plugin {
       if (from.line === p.row && from.ch === p.col && ed.getSelection() === p.raw)
         ed.setSelection(to, to)
     }
-    await this.flow.start(p.path, hit, mode, p.rect, p.paragraph)
+    await this.flow.start(
+      p.path,
+      hit,
+      mode,
+      p.rect,
+      p.paragraph,
+      mode === 'lookup' && p.mode === 'preview' ? src : undefined,
+    )
   }
 }
 type AppWithSettings = import('obsidian').App & { setting?: { close?: () => void } }
@@ -497,9 +507,6 @@ class Panel extends PluginSettingTab {
   }
 
   private refreshBook?: () => void
-  private refreshQuick?: () => void
-  private refreshCardFields?: () => void
-
   getSettingDefinitions(): SettingDefinitionItem[] {
     const group = (heading: string, items: SettingGroupItem[]): SettingDefinitionItem => ({
       type: 'group',
@@ -521,95 +528,165 @@ class Panel extends PluginSettingTab {
         el.removeClass('setting-item')
         el.addClass('vl-section')
         const dispose = mount(el)
-        // Native search centers the entire row, which can exceed a phone screen.
-        const details = el.querySelector<HTMLDetailsElement>('.vl-service, .vl-quick-settings')
-        const reveal = () => {
-          if (!el.hasClass('is-flashing')) return
-          if (details) details.open = true
-          el.scrollIntoView({ block: 'start', behavior: 'instant' })
-        }
-        const observer = new MutationObserver(reveal)
-        observer.observe(el, { attributes: true, attributeFilter: ['class'] })
-        reveal()
         return () => {
-          observer.disconnect()
           dispose?.()
           el.empty()
         }
       },
     })
-    const l = this.lab
+    const l = this.lab,
+      c = l.cfg
+    const link = (page: Page, aliases: string[], hidden = false) =>
+      section(page.title, aliases, (el) => pageLink(el, page, hidden))
+    const quick: Page = {
+      title: '查词字段',
+      icon: 'search',
+      summary: () => '即时查词向 AI 请求的内容 · ' + quickKeys(c).length + ' 项',
+      render: (el) => {
+        quickSettings(el, c, () => void l.saveData(c).catch(() => new Notice('查词字段保存失败')))
+      },
+    }
+    const collect: Page = {
+      title: '收录字段',
+      icon: 'list-plus',
+      summary: () => '新义项的扩展信息 · ' + (c.fields?.length ?? 0) + ' 项',
+      render: (el) => this.fields(el),
+    }
+    const card: Page = {
+      title: '原文小窗字段',
+      icon: 'panels-top-left',
+      summary: () => '回看已收录单词时显示的内容',
+      render: (el) => {
+        l.flow.cardSettings(el)
+      },
+    }
+    const ai: Page = {
+      title: 'AI 释义',
+      icon: 'sparkles',
+      summary: () => l.flow.settingsSummary(),
+      render: (el) => l.flow.settings(el),
+    }
+    const aiDetail = (title: string, selector: string): Page => ({
+      ...ai,
+      title,
+      render: (el) => {
+        ai.render(el)
+        const target = el.querySelector<HTMLDetailsElement>(selector)
+        if (target) {
+          target.open = true
+          el.win.requestAnimationFrame(() => target.scrollIntoView({ block: 'nearest' }))
+        }
+      },
+    })
     return [
       group('词汇书', [section('打开词汇书', ['创建词汇书'], (el) => this.bookSettings(el))]),
-      group('AI 释义', [
+      group('目录与采集范围', [
         section(
-          '模型与接口设置',
-          ['服务地址', '密钥', 'API Key', '释义风格', '补充提示词', '发送的原文范围'],
-          (el) => {
-            l.flow.settings(el)
-          },
+          '采集范围与词条目录',
+          ['文稿来源', '词条保存到', '词汇书保存到', '包含子目录'],
+          (el) => this.rangeSettings(el),
         ),
       ]),
-      group('采集范围', [
-        section('采集范围与词条目录', ['文稿来源', '词条保存到', '词汇书保存到'], (el) =>
-          this.rangeSettings(el),
+      group('偏好设置', [
+        link(
+          {
+            title: '选词与词篓',
+            icon: 'mouse-pointer-click',
+            summary: () =>
+              c.showMenu === false
+                ? '选词菜单已关闭'
+                : (Platform.isMobile
+                    ? c.mobileTap === false
+                      ? '长按选词'
+                      : '轻点选词'
+                    : '单击选词') +
+                  ' · ' +
+                  (c.button === 'float' ? '选区旁' : '所选段落旁'),
+            render: (el) => this.menuSettings(el),
+          },
+          ['显示选词菜单', '轻点单词显示菜单', '选词菜单位置', '悬浮词篓显示方式'],
         ),
-        { name: '包含子目录', control: { type: 'toggle', key: 'recursive' } },
-        {
-          name: '显示选词菜单',
-          desc: '关闭后仍可使用命令或右键菜单采集。',
-          control: { type: 'toggle', key: 'showMenu' },
-        },
-        {
-          name: '选词菜单位置',
-          desc: '「选区旁」紧邻所选文字。「所选段落旁」优先避开整段，空间不足时靠近所选文字。',
-          control: {
-            type: 'dropdown',
-            key: 'button',
-            options: { float: '选区旁', paragraph: '所选段落旁' },
+        link(ai, ['释义风格', '发送的原文范围', '采集时自动获取']),
+        link(
+          {
+            title: '字段管理',
+            icon: 'list-filter',
+            summary: () => '查词、收录与原文小窗',
+            render: (el) => {
+              for (const page of [quick, collect, card]) pageLink(el.createDiv(), page)
+            },
           },
-        },
-        {
-          name: '悬浮词篓显示方式',
-          desc: '有草稿时固定在右下角，跟随导航栏收起和恢复。仅在本机生效。',
-          visible: () => shell(l.app.workspace) === 'native',
-          control: {
-            type: 'dropdown',
-            key: 'basket',
-            options: { auto: '跟随导航栏', hidden: '隐藏' },
+          ['字段设置'],
+        ),
+        link(aiDetail('模型与接口设置', '.vl-service'), ['服务地址', '密钥', 'API Key'], true),
+        link(aiDetail('补充提示词', '.vl-ai-preference-details'), ['提示词'], true),
+        link(quick, ['查词显示', '自定义查词字段'], true),
+        link(collect, ['释义字段', '自定义字段', '预设字段', '字段排序'], true),
+        link(card, ['原文释义小窗', '卡片字段'], true),
+        link(
+          {
+            title: '阅读外观',
+            icon: 'palette',
+            summary: () => styleOptions[l.appearance.look.style],
+            render: (el) => {
+              l.appearance.settings(el)
+              l.linkColor.settings(el)
+            },
           },
-        },
-      ]),
-      group('查词', [
-        {
-          name: '轻点单词显示菜单',
-          desc: '关闭后需长按选词。已收录的链接仍可轻点回看。',
-          visible: Platform.isMobile,
-          control: { type: 'toggle', key: 'mobileTap' },
-        },
-        section('查词字段', ['查词'], (el) => {
-          this.refreshQuick = quickSettings(
-            el,
-            l.cfg,
-            () => void l.saveData(l.cfg).catch(() => new Notice('查词字段保存失败')),
-          )
-          return () => {
-            this.refreshQuick = undefined
-          }
-        }),
-      ]),
-      group('释义字段', [section('自定义字段', ['预设字段', '字段排序'], (el) => this.fields(el))]),
-      group('阅读外观', [
-        section('阅读外观与样式', ['链接颜色', '样式导入', '小窗', '卡片字段'], (el) => {
-          l.linkColor.settings(el)
-          l.appearance.settings(el)
-          this.refreshCardFields = l.flow.cardSettings(el)
-          return () => {
-            this.refreshCardFields = undefined
-          }
-        }),
+          ['单词链接颜色', '样式导入', '词条样式', '主题色', '英文字体', '例句字号', '例句行距'],
+        ),
       ]),
     ]
+  }
+  private toggle(el: HTMLElement, key: string, name: string, change?: (v: boolean) => void) {
+    new Setting(el).setName(name).addToggle((t) =>
+      t.setValue(!!this.getControlValue(key)).onChange((v) => {
+        change?.(v)
+        return this.setControlValue(key, v)
+      }),
+    )
+  }
+  private menuSettings(el: HTMLElement) {
+    const dropdown = (
+      box: HTMLElement,
+      key: string,
+      name: string,
+      options: Record<string, string>,
+    ) =>
+      new Setting(box)
+        .setName(name)
+        .setClass('vl-dropdown')
+        .addDropdown((d) =>
+          d
+            .addOptions(options)
+            .setValue(String(this.getControlValue(key)))
+            .onChange((v) => this.setControlValue(key, v)),
+        )
+    const menu = el.createDiv()
+    this.toggle(menu, 'showMenu', '显示选词菜单', (v) => {
+      details.hidden = !v
+      hint.hidden = v
+    })
+    const hint = menu.createDiv({
+      cls: 'setting-item-description',
+      text: '关闭后仍可使用命令或上下文菜单采集。',
+    })
+    hint.hidden = this.lab.cfg.showMenu !== false
+    const details = menu.createDiv()
+    details.hidden = !hint.hidden
+    if (Platform.isMobile) this.toggle(details, 'mobileTap', '轻点单词唤起')
+    dropdown(details, 'button', '菜单位置', { float: '选区旁', paragraph: '所选段落旁' })
+    details.createDiv({
+      cls: 'setting-item-description',
+      text: '选「所选段落旁」时，空间不足会改为靠近选区。',
+    })
+    if (shell(this.lab.app.workspace) === 'native') {
+      dropdown(el, 'basket', '悬浮词篓', { auto: '跟随导航栏', hidden: '隐藏' })
+      el.createDiv({
+        cls: 'setting-item-description',
+        text: '有草稿时显示，仅本机生效。',
+      })
+    }
   }
   getControlValue(key: string) {
     const l = this.lab
@@ -660,11 +737,12 @@ class Panel extends PluginSettingTab {
   private bookSettings(el: HTMLElement) {
     const l = this.lab,
       c = l.cfg
-    const book = el.createDiv('vl-range')
-    const heading = book.createDiv('vl-range-head')
-    heading.createSpan({ text: '词汇书' })
-    const launch = heading.createEl('button', { cls: 'vl-action vl-open-book' })
-    const location = book.createDiv('setting-item-description vl-book-location')
+    const launch = el.createEl('button', { cls: 'vl-page-link vl-open-book' })
+    setIcon(launch.createSpan('vl-nav-icon'), 'book-open')
+    const body = launch.createSpan('vl-nav-body')
+    const label = body.createSpan()
+    const location = body.createSpan('vl-nav-caption vl-book-location')
+    setIcon(launch.createSpan('vl-chevron'), 'arrow-up-right')
     launch.onclick = async () => {
       if (await l.book.open()) {
         update()
@@ -674,12 +752,12 @@ class Panel extends PluginSettingTab {
     const update = () => {
       const dest = l.book.destination()
       launch.disabled = !dest
-      launch.setText(dest && !dest.file ? '创建并打开' : '打开词汇书')
+      label.setText(dest && !dest.file ? '创建并打开' : '打开词汇书')
       location.setText(
         dest?.path ??
           (c.bookFolder && !l.dir(c.bookFolder)
             ? '词汇书目录不存在，请重新选择'
-            : '请先在下方选择文稿来源和词条保存目录'),
+            : '请先配置文稿来源和词条目录'),
       )
     }
     this.refreshBook = update
@@ -715,23 +793,37 @@ class Panel extends PluginSettingTab {
       return out.sort()
     }
     const ranges = el.createDiv('vl-ranges')
+    const closePicker = () => {
+      ranges.querySelector('.vl-picker')?.remove()
+      ranges.querySelector('[aria-expanded="true"]')?.setAttribute('aria-expanded', 'false')
+    }
+    const outside = (event: MouseEvent) => {
+      const picker = ranges.querySelector('.vl-picker')
+      if (!picker || event.composedPath().includes(picker)) return
+      const trigger = ranges.querySelector('[aria-expanded="true"]')
+      if (!trigger || !event.composedPath().includes(trigger)) closePicker()
+    }
     const render = () => {
       ranges.empty()
       for (const role of ['sources', 'folder', 'bookFolder'] as const) {
         const multi = role === 'sources',
           book = role === 'bookFolder'
         const selected = book ? c.bookFolder : c.folder
-        const box = ranges.createDiv('vl-range')
+        const box = ranges.createDiv('vl-range vl-range-' + role)
         const head = box.createDiv('vl-range-head')
         head.createSpan({ text: multi ? '文稿来源' : book ? '词汇书保存到' : '词条保存到' })
         const toggle = head.createEl('button', { cls: 'vl-action' })
         setIcon(toggle.createSpan(), multi ? 'plus' : 'chevrons-up-down')
         toggle.createSpan({ text: multi ? '添加目录' : selected ? '更换' : '选择目录' })
+        const paths = box.createDiv('vl-paths')
         const values = multi ? c.sources : selected ? [selected] : []
         if (!values.length)
-          box.createDiv({ cls: 'vl-empty', text: book ? '自动选择文稿来源目录' : '尚未选择' })
+          paths.createDiv({
+            cls: 'vl-empty',
+            text: book ? '自动选择' : '尚未选择',
+          })
         for (const path of values) {
-          const row = box.createDiv('vl-directory')
+          const row = paths.createDiv('vl-directory')
           setIcon(row.createSpan(), 'folder')
           row.createSpan({ text: path })
           if (multi || book) {
@@ -745,18 +837,34 @@ class Panel extends PluginSettingTab {
             }
           }
         }
-        if (book)
-          box.createDiv({
-            cls: 'vl-empty',
-            text: '更换目录不会移动旧的 00_Vocabulary.md。清除选择可恢复自动模式。',
-          })
+        if (multi) this.toggle(box, 'recursive', '包含子目录')
+        toggle.setAttribute('aria-expanded', 'false')
         toggle.onclick = () => {
           const open = box.querySelector('.vl-picker')
-          ranges.querySelectorAll('.vl-picker').forEach((x) => x.remove())
+          closePicker()
           if (open) return
+          toggle.setAttribute('aria-expanded', 'true')
           const picker = box.createDiv('vl-picker')
-          const input = picker.createEl('input', { type: 'search', placeholder: '搜索目录' })
-          const list = picker.createDiv()
+          const tools = picker.createEl('header', { cls: 'vl-picker-tools' })
+          const input = tools.createEl('input', {
+            type: 'search',
+            placeholder: '搜索目录',
+            attr: { 'aria-label': '搜索目录' },
+          })
+          const cancel = tools.createEl('button', { text: '关闭', cls: 'vl-picker-close' })
+          cancel.onclick = () => {
+            closePicker()
+            toggle.focus({ preventScroll: true })
+          }
+          const status = picker.createEl('small', {
+            cls: 'vl-picker-count',
+            attr: { role: 'status', 'aria-live': 'polite' },
+          })
+          if (book)
+            picker.createEl('small', {
+              text: '更换目录不会移动旧的 00_Vocabulary.md。清除选择可恢复自动模式。',
+            })
+          const list = picker.createDiv('vl-picker-results')
           const options = folders().filter((p) =>
             book
               ? p !== selected
@@ -766,10 +874,26 @@ class Panel extends PluginSettingTab {
           )
           const fill = () => {
             list.empty()
-            for (const p of options.filter((p) =>
-              p.toLowerCase().includes(input.value.trim().toLowerCase()),
-            )) {
-              const item = list.createEl('button', { text: p })
+            const query = input.value.trim().toLowerCase()
+            const matches = options.filter((p) => p.toLowerCase().includes(query))
+            status.setText(
+              !options.length
+                ? '没有可选目录'
+                : !matches.length
+                  ? '未找到匹配目录，试试其他关键词'
+                  : query
+                    ? '找到 ' + matches.length + ' 个匹配目录'
+                    : '可选目录 · ' + options.length,
+            )
+            list.scrollTop = 0
+            for (const p of matches) {
+              const item = list.createEl('button')
+              const index = p.toLowerCase().indexOf(query)
+              if (query) {
+                item.appendText(p.slice(0, index))
+                item.createEl('mark', { text: p.slice(index, index + query.length) })
+                item.appendText(p.slice(index + query.length))
+              } else item.setText(p)
               item.onclick = () => {
                 if (multi) c.sources.push(p)
                 else if (book) c.bookFolder = p
@@ -778,14 +902,20 @@ class Panel extends PluginSettingTab {
                 void save()
               }
             }
-            if (!list.children.length) list.createDiv({ cls: 'vl-empty', text: '没有可选目录' })
           }
           input.oninput = fill
+          input.onfocus = () => {
+            if (Platform.isMobile)
+              el.win.setTimeout(() => {
+                if (picker.isConnected && input.matches(':focus'))
+                  picker.scrollIntoView({ block: 'center' })
+              }, 300)
+          }
           picker.onkeydown = (e) => {
             if (e.key === 'Escape') {
               e.stopPropagation()
-              picker.remove()
-              toggle.focus()
+              e.preventDefault()
+              cancel.click()
             }
           }
           fill()
@@ -794,21 +924,18 @@ class Panel extends PluginSettingTab {
         }
       }
     }
-    ranges.addEventListener('focusout', (e) => {
-      if (e.relatedTarget && !ranges.contains(e.relatedTarget as Node))
-        ranges.querySelector('.vl-picker')?.remove()
-    })
+    const doc = el.ownerDocument
+    doc.addEventListener('click', outside, true)
     render()
+    return () => doc.removeEventListener('click', outside, true)
   }
   private fields(el: HTMLElement) {
     const l = this.lab,
       c = l.cfg
     const box = el.createDiv('vl-def-fields')
     const names = (c.fields ??= [])
-    const choices = el.createDiv('vl-presets')
-    box.before(choices)
-    choices.setAttribute('aria-label', '预设字段')
-    choices.setAttribute('role', 'group')
+    const editor = box.createDiv()
+    const custom = box.createDiv()
     let pending = ''
     let saving = Promise.resolve()
     const commit = () => {
@@ -820,55 +947,20 @@ class Panel extends PluginSettingTab {
           new Notice('字段保存失败，请重试')
         })
       drawFields()
-      l.appearance.previewFields(this.containerEl)
-      this.refreshCardFields?.()
-      this.refreshQuick?.()
     }
-    for (const [name, , , hint] of presets) {
-      const b = choices.createEl('button', {
-        cls: 'vl-preset',
-        attr: { 'aria-label': name, title: hint },
-      })
-      b.createSpan()
-      b.createSpan({ text: name })
-      b.onclick = () => {
-        const i = names.indexOf(name)
-        if (i < 0) names.push(name)
-        else names.splice(i, 1)
+    const refresh = fieldEditor(editor, {
+      keys: () => names,
+      choices: () => presets.map((p) => p[0]),
+      hint: (name) => presets.find((p) => p[0] === name)?.[3],
+      change: (keys) => {
+        names.splice(0, names.length, ...keys)
         commit()
-      }
-    }
+      },
+    })
     const drawFields = () => {
-      box.empty()
-      for (const b of choices.querySelectorAll<HTMLButtonElement>('.vl-preset')) {
-        const selected = names.includes(b.getAttribute('aria-label')!)
-        b.setAttribute('aria-pressed', String(selected))
-        setIcon(b.firstElementChild as HTMLElement, selected ? 'check' : 'plus')
-      }
-      names.forEach((name, i) => {
-        const row = new Setting(box).setName(name).setClass('vl-field-row')
-        if (i > 0)
-          row.addExtraButton((b) =>
-            b
-              .setIcon('arrow-up')
-              .setTooltip('上移')
-              .onClick(() => {
-                names.splice(i, 1)
-                names.splice(i - 1, 0, name)
-                commit()
-              }),
-          )
-        row.addExtraButton((b) =>
-          b
-            .setIcon('x')
-            .setTooltip('从新义项移除，保留已保存内容')
-            .onClick(() => {
-              names.splice(i, 1)
-              commit()
-            }),
-        )
-      })
-      const add = new Setting(box)
+      refresh()
+      custom.empty()
+      const add = new Setting(custom)
         .setClass('vl-add-field')
         .setName('自定义字段')
         .setDesc('用于新义项，移除不影响已有笔记。')
