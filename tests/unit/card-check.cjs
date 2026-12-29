@@ -18,6 +18,8 @@ const window = {
   },
 }
 class Element {
+  get ownerDocument() { return document }
+  instanceOf(type) { return this instanceof type }
   style = {}
   isConnected = true
   offsetWidth = 355
@@ -49,6 +51,15 @@ class Element {
 const document = { body: new Element(), querySelector: () => null }
 const api = {}
 function load(name) {
+  if (name === './layout') {
+    const out = {}
+    Function('exports', 'require', 'Node', 'Element', ts.transpile(fs.readFileSync('src/layout.ts', 'utf8'), {
+      module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
+    }))(out, load, Element, Element)
+    assert(!out.isNode(null) && !out.isElement(window))
+    assert(out.isElement({ instanceOf: type => type === Element }))
+    return out
+  }
   if (name === './card-position') {
     const out = {}
     Function(
@@ -85,6 +96,7 @@ Function(
 const flow = Object.create(api.Flow.prototype)
 flow.generation = 0
 flow.l = {
+  app: { workspace: { containerEl: { ownerDocument: document } } },
   enabled: true,
   permitted: () => true,
   appearance: { look: { style: 'plain' }, apply() {} },

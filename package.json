@@ -12,5 +12,8 @@
     "prettier": "3.6.2",
     "typescript": "5.9.3"
   },
-  "author": "Canomo"
+  "author": "Canomo",
+  "dependencies": {
+    "@codemirror/view": "6.43.13"
+  }
 }

@@ -25,6 +25,35 @@ function load(name) {
   Function('exports', 'require', js)(mod, (id) => (id === 'obsidian' ? mock : load(id.slice(2))))
   return mod
 }
+const { searchRows, filterHits } = load('book-search')
+{
+  const words=['ab','bbab','aab','ab','b','abc','a','aa','aabb','abb','aaa'].map((key,index)=>
+    ({index,row:{key,kind:'word',target:''}}))
+  const rows=words.map(({index})=>['zh','en','example'].map(kind=>
+    ({index,row:{key:kind==='zh'?'中文'+index:'abc'+index,kind,target:kind+index}})))
+  let prev
+  for(const [q,scope,ready=true] of [['a','all',false],['ab','all'],['abc','all'],['a','all'],
+    ['a','word'],['ab','word'],['中','all'],['中文','zh'],['中文1','zh'],['abc','example'],
+    ['abc1','example'],['abc11','example'],['abc111','example'],['b','all'],['bb','all']]){
+    const result=filterHits(words,rows,q,scope,ready,prev)
+    const rank=h=>h.row.key===q?0:h.row.key.startsWith(q)?1:2
+    const expected=words.filter(h=>['word','all'].includes(scope)&&h.row.key.includes(q))
+      .sort((a,b)=>rank(a)-rank(b)).concat(rows.flat().filter(h=>ready&&
+        (scope==='all'||h.row.kind===scope)&&h.row.key.includes(q)))
+    assert.deepEqual(result.matches,expected)
+    prev=result.candidates
+  }
+}
+for (const version of [1,2,3]) {
+  const rows = searchRows({version,
+    senses: ['b','empty','a'].map(id => ({id, zh:id, en:'', extra:{x:'one',y:'two'}})),
+    contexts: ['a','b','a'].map((senseId,i) => ({senseId,id:'c'+i,sentence:'line',meaning:'test'}))})
+  assert.deepEqual(rows.map(r=>r.target),[
+    'zh-b','extra-b-0','extra-b-1','example-c1','meaning-c1',
+    'zh-empty','extra-empty-0','extra-empty-1',
+    'zh-a','extra-a-0','extra-a-1','example-c0','meaning-c0','example-c2','meaning-c2'])
+  assert.equal(rows.at(-1).detail,'义项 3 · 例句 2')
+}
 const { Store } = load('store')
 const { locate } = load('core')
 const md = 'One willow.\\\r\n  **Next** [tree](url) and willow.  '
@@ -121,8 +150,10 @@ let fail = true,
   permit = true
 const leaves = []
 const app = {
+  fileManager: {},
   workspace: { getLeavesOfType: () => leaves },
   vault: {
+    adapter: { exists: async p => files.has(p) },
     getAbstractFileByPath: (p) => files.get(p),
     read: async (f) => f.text,
     create: async (p, text) => {
@@ -143,6 +174,31 @@ const store = new Store(
   (p) => permit && p === source.path,
   () => dir.path,
 )
+{
+  let folder = new TFolder('Words')
+  const preview = new Store({ vault: {getAbstractFileByPath: () => folder} }, () => true, () => folder.path)
+  const check = () => assert.equal(preview.path('Café', true), preview.path('Café'))
+  check()
+  const child = new TFile('Words/VOC-cafe\u0301.md')
+  folder.children.push(child)
+  preview.invalidateNames(child.path)
+  check()
+  const duplicate = Object.assign(new TFolder('Words/VOC-Café.md'), {name:'VOC-Café.md'})
+  folder.children.push(duplicate)
+  assert.throws(() => preview.path('Café'))
+  preview.invalidateNames(duplicate.path)
+  assert.throws(() => preview.path('Café', true))
+  folder.children.shift()
+  preview.invalidateNames(child.path)
+  check()
+  folder = new TFolder('Words')
+  check()
+  folder.path = 'Other'
+  check()
+  folder.children.push(child)
+  preview.invalidateNames('Other/VOC-test.md')
+  check()
+}
 const job = {
   id: 'abc',
   path: source.path,
@@ -298,7 +354,7 @@ const job = {
   assert.equal(saves, 1)
   assert(source.text.startsWith('[[Reading/Vocabulary/VOC-at#^ctx-xyz|At]]'))
   const at = await store.lookup('at')
-  app.vault.trash = async () => {
+  app.fileManager.trashFile = async () => {
     throw Error('trash unavailable')
   }
   const intact = source.text
@@ -311,8 +367,23 @@ const job = {
   assert.equal(source.text, intact)
   await assert.rejects(store.withdraw(at, 'xyz'), /trash unavailable/)
   assert.equal(source.text, intact)
-  app.vault.trash = async (file, system) => {
-    assert.equal(system, false)
+  for (const reason of ['rejected', null, { code: 1 }]) {
+    app.fileManager.trashFile = () => Promise.reject(reason)
+    await assert.rejects(store.withdraw(at, 'xyz'), e => e instanceof Error && e.message === '删除失败')
+    assert.equal(source.text, intact)
+  }
+  for (const value of [false, undefined, true]) {
+    app.fileManager.trashFile = async () => value
+    await assert.rejects(store.withdraw(at, 'xyz'), /未删除/)
+    assert.equal(source.text, intact)
+  }
+  const targetFile = files.get(at.path)
+  app.fileManager.trashFile = async () => { files.delete(at.path); return false }
+  await assert.rejects(store.withdraw(at, 'xyz'), /状态异常/)
+  assert.equal(source.text, saved)
+  files.set(at.path, targetFile)
+  source.text = intact
+  app.fileManager.trashFile = async (file) => {
     files.delete(file.path)
     dir.children = dir.children.filter((x) => x !== file)
   }
@@ -364,14 +435,19 @@ const job = {
   await assert.rejects(bulk.withdraw(whole, null), /缺失/)
   assert.equal(source.text, before)
   another.text = second
-  const trash = app.vault.trash
-  app.vault.trash = async () => {
+  const trash = app.fileManager.trashFile
+  app.fileManager.trashFile = async () => {
     throw Error('blocked')
   }
   await assert.rejects(bulk.withdraw(whole, null), /blocked/)
   assert.equal(source.text, before)
   assert.equal(another.text, second)
-  app.vault.trash = trash
+  app.fileManager.trashFile = async () => { another.text = 'concurrent'; throw Error('blocked') }
+  await assert.rejects(bulk.withdraw(whole, null), /撤回未完成/)
+  assert.equal(another.text, 'concurrent')
+  assert.equal(source.text, before)
+  another.text = second
+  app.fileManager.trashFile = trash
   await bulk.withdraw(whole, null)
   assert(!source.text.includes('#^ctx-') && another.text === 'A bank.')
   const external = await bulk.save({

@@ -90,12 +90,9 @@ export function bindForm({
     else if (!compact && heading.parentElement !== modal.titleEl)
       modal.titleEl.insertBefore(heading, toolbar)
     compactTitle.hidden = !compact
-    if (
-      Platform.isAndroidApp &&
-      document.activeElement instanceof HTMLElement &&
-      scroll.contains(document.activeElement)
-    )
-      document.activeElement.scrollIntoView({ block: 'nearest' })
+    const focused = scroll.ownerDocument.activeElement
+    if (Platform.isAndroidApp && focused?.instanceOf(HTMLElement) && scroll.contains(focused))
+      focused.scrollIntoView({ block: 'nearest' })
   }
   const resize = new ResizeObserver(layout)
   resize.observe(scroll)
@@ -134,11 +131,8 @@ export function bindForm({
     applied.empty()
     status.empty()
     scroll.scrollTop = 0
-    if (
-      document.activeElement instanceof HTMLElement &&
-      modal.modalEl.contains(document.activeElement)
-    )
-      document.activeElement.blur()
+    const focused = modal.modalEl.ownerDocument.activeElement
+    if (focused?.instanceOf(HTMLElement) && modal.modalEl.contains(focused)) focused.blur()
     if (!flow.ready()) {
       flow.settings(inline, true, () => {
         resetAI()

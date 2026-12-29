@@ -1,6 +1,6 @@
 import { LinkColor } from './link-color'
 import { wordLinks } from './word-links'
-import { shell } from './layout'
+import { isElement, shell } from './layout'
 import { registerAssistant } from './assistant-view'
 import { basketMode, saveBasketMode } from './mobile-basket'
 import { quickSettings } from './quick-fields'
@@ -15,6 +15,9 @@ import {
   TFolder,
   Setting,
   PluginSettingTab,
+  type SettingDefinitionItem,
+  type SettingDefinitionRender,
+  type SettingGroupItem,
   Notice,
   Platform,
   setIcon,
@@ -53,6 +56,21 @@ export default class Lab extends Plugin {
   button?: HTMLElement
   last?: Pick
   version = 0
+  private refreshFrame?: number
+  private pointerTimer?: number
+  private corrections: number[] = []
+
+  private scheduleRefresh() {
+    if (!this.enabled || this.refreshFrame !== undefined) return
+    this.refreshFrame = window.requestAnimationFrame(() => {
+      this.refreshFrame = undefined
+      if (this.enabled) this.refresh()
+    })
+  }
+  private clearCorrections() {
+    for (const timer of this.corrections) window.clearTimeout(timer)
+    this.corrections = []
+  }
 
   linkColor!: LinkColor
   book!: Book
@@ -69,6 +87,11 @@ export default class Lab extends Plugin {
     allowed(this.cfg, v.file.path, this.dir)
   current = () => this.app.workspace.getActiveViewOfType(MarkdownView)
   reset = () => {
+    if (this.refreshFrame !== undefined) window.cancelAnimationFrame(this.refreshFrame)
+    this.refreshFrame = undefined
+    window.clearTimeout(this.pointerTimer)
+    this.pointerTimer = undefined
+    this.clearCorrections()
     CSS.highlights?.delete('vl-picked')
     this.version++
     this.last = undefined
@@ -138,22 +161,45 @@ export default class Lab extends Plugin {
         return true
       },
     })
-    this.registerDomEvent(document, 'click', (e) => this.pickWord(e))
-    this.registerDomEvent(document, 'keydown', (e) => {
+    // Keep the workspace listeners on the main document even when a sidebar has focus.
+    const mainDoc = this.app.workspace.containerEl.ownerDocument
+    this.registerDomEvent(mainDoc, 'click', (e) => this.pickWord(e))
+    this.registerDomEvent(mainDoc, 'keydown', (e) => {
       if (e.key === 'Escape') this.reset()
     })
-    this.registerDomEvent(document, 'selectionchange', () => this.refresh())
-    this.registerDomEvent(document, 'pointerup', () =>
-      window.setTimeout(() => {
-        if (this.enabled) this.refresh()
-      }, 60),
-    )
+    this.registerDomEvent(mainDoc, 'selectionchange', () => {
+      // Chromium may deliver the notification for removeAllRanges after reset.
+      // In source mode the editor can hold a selection outside the DOM.
+      if (
+        !this.button &&
+        !this.last &&
+        mainDoc.getSelection()?.isCollapsed &&
+        this.current()?.getMode() !== 'source'
+      )
+        return
+      this.scheduleRefresh()
+      // Android adjusts selection handles after the initial layout. Only the latest
+      // selection needs the two delayed measurements.
+      if (!Platform.isAndroidApp) return
+      this.clearCorrections()
+      if (!mainDoc.getSelection()?.isCollapsed || this.button) {
+        this.corrections = [180, 560].map((wait) =>
+          window.setTimeout(() => {
+            if (this.button) this.scheduleRefresh()
+          }, wait),
+        )
+      }
+    })
+    this.registerDomEvent(mainDoc, 'pointerup', () => {
+      window.clearTimeout(this.pointerTimer)
+      this.pointerTimer = window.setTimeout(() => this.scheduleRefresh(), 60)
+    })
     this.registerDomEvent(
-      document,
+      mainDoc,
       'pointerdown',
       (e) => {
         if (
-          e.target instanceof Element &&
+          isElement(e.target) &&
           (this.last?.clicked ||
             e.target.closest('.markdown-source-view,.markdown-reading-view')) &&
           !this.button?.contains(e.target)
@@ -165,22 +211,13 @@ export default class Lab extends Plugin {
     this.registerDomEvent(window, 'orientationchange', this.reset)
     const reflow = () => {
       if (this.last?.clicked) this.reset()
-      else if (this.button) this.refresh()
+      else if (this.button) this.scheduleRefresh()
     }
     this.registerDomEvent(window, 'resize', reflow)
-    this.registerDomEvent(document, 'scroll', reflow, true)
+    this.registerDomEvent(mainDoc, 'scroll', reflow, true)
     const observer = new ResizeObserver(reflow)
-    observer.observe(document.body)
+    observer.observe(mainDoc.body)
     this.register(() => observer.disconnect())
-    this.registerDomEvent(document, 'selectionchange', () => {
-      if (!this.button || !Platform.isAndroidApp) return
-      const v = this.version
-      for (const wait of [180, 560])
-        window.setTimeout(() => {
-          if (this.enabled && v === this.version && !document.querySelector('.modal-container'))
-            this.refresh()
-        }, wait)
-    })
     this.register(() => {
       this.enabled = false
       this.reset()
@@ -214,16 +251,28 @@ export default class Lab extends Plugin {
       e.altKey ||
       e.metaKey ||
       e.shiftKey ||
-      !document.getSelection()?.isCollapsed ||
-      !(e.target instanceof Element) ||
+      !v.contentEl.ownerDocument.getSelection()?.isCollapsed ||
+      !isElement(e.target) ||
       !v.contentEl.contains(e.target) ||
       e.target.closest('a,code,button,input,textarea,[contenteditable=true]')
     )
       return
-    const r = document.caretRangeFromPoint(e.clientX, e.clientY)
-    if (!r || !r.startContainer.instanceOf(Text) || !e.target.contains(r.startContainer)) return
+    const doc = e.target.ownerDocument
+    let r: Range
+    if (typeof doc.caretPositionFromPoint === 'function') {
+      const caret = doc.caretPositionFromPoint(e.clientX, e.clientY)
+      if (!caret || !caret.offsetNode.instanceOf(Text)) return
+      r = doc.createRange()
+      r.setStart(caret.offsetNode, caret.offset)
+    } else {
+      // Older mobile WebViews may only expose the legacy range API.
+      const legacy = doc.caretRangeFromPoint?.(e.clientX, e.clientY)
+      if (!legacy) return
+      r = legacy
+    }
     const node = r.startContainer,
       at = r.startOffset
+    if (!node.instanceOf(Text) || !e.target.contains(node)) return
     for (const m of node.data.matchAll(/[A-Za-z]+(?:[-’'][A-Za-z]+)*/g)) {
       if (at < m.index || at > m.index + m[0].length) continue
       r.setStart(node, m.index)
@@ -250,7 +299,7 @@ export default class Lab extends Plugin {
     const v = this.current()
     if (!this.ok(v) || !v.file) return
     const base = { v, path: v.file.path, mode: v.getMode(), version: this.version }
-    const sel = document.getSelection()
+    const sel = v.contentEl.ownerDocument.getSelection()
     const r = range ?? (sel?.rangeCount ? sel.getRangeAt(0) : undefined)
     const rect = r?.getBoundingClientRect()
     if (v.getMode() === 'source') {
@@ -309,12 +358,13 @@ export default class Lab extends Plugin {
     }
   }
   refresh(pick?: Pick) {
-    if (this.flow.menu || document.querySelector('.modal-container')) return
+    const doc = (pick?.v ?? this.current())?.contentEl.ownerDocument ?? this.app.workspace.containerEl.ownerDocument
+    if (this.flow.menu || doc.querySelector('.modal-container')) return
     const p = pick || this.capture()
     if (!p && this.last?.clicked) return
     if (!p || !p.raw.trim()) {
       if (
-        !document.querySelector('.prompt,.menu,.modal-container') &&
+        !doc.querySelector('.prompt,.menu,.modal-container') &&
         !this.button?.matches(':active')
       ) {
         this.button?.remove()
@@ -326,8 +376,12 @@ export default class Lab extends Plugin {
     this.last = p
     this.when = Date.now()
     if (this.cfg.button === 'off') return
+    if (this.button && this.button.ownerDocument !== doc) {
+      this.button.remove()
+      this.button = undefined
+    }
     if (!this.button) {
-      const bar = (this.button = document.body.createDiv('vl-word-actions'))
+      const bar = (this.button = doc.body.createDiv('vl-word-actions'))
       bar.onpointerdown = (e) => {
         e.preventDefault()
         e.stopPropagation()
@@ -353,13 +407,14 @@ export default class Lab extends Plugin {
       rect = p.rect
     b.removeClass('vl-outside-view', 'vl-desktop-corner')
     b.removeAttribute('style')
+    const viewportWidth = b.win.innerWidth
     const width = b.offsetWidth
     const mobile = Platform.isMobile
     const { top: ceiling, bottom: edge } = readingBounds(p.v.contentEl, mobile)
     if ((p.clicked || this.cfg.button === 'float') && rect && rect.height) {
       const left = Math.max(
         10,
-        Math.min(innerWidth - width - 10, (rect.left + rect.right) / 2 - width / 2),
+        Math.min(viewportWidth - width - 10, (rect.left + rect.right) / 2 - width / 2),
       )
       const below = rect.bottom + (mobile && !p.clicked ? 34 : 10)
       const above = rect.top - (mobile && !p.clicked ? 116 : 54)
@@ -388,7 +443,7 @@ export default class Lab extends Plugin {
       b.style.left = left + 'px'
       b.style.top = top + 'px'
     } else if (mobile) {
-      b.style.left = innerWidth / 2 - width / 2 + 'px'
+      b.style.left = viewportWidth / 2 - width / 2 + 'px'
       b.style.top = Math.max(0, edge - 56) + 'px'
     } else {
       b.addClass('vl-desktop-corner')
@@ -426,7 +481,7 @@ export default class Lab extends Plugin {
     if (p.mode === 'preview') {
       const current = this.capture()
       if (current?.raw === p.raw && current.row === p.row && current.col === p.col)
-        document.getSelection()?.removeAllRanges()
+        p.v.contentEl.ownerDocument.getSelection()?.removeAllRanges()
     }
     if (p.mode === 'source') {
       const ed = p.v.editor,
@@ -443,12 +498,161 @@ class Panel extends PluginSettingTab {
   constructor(private lab: Lab) {
     super(lab.app, lab)
   }
-  display() {
+
+  private refreshBook?: () => void
+  private refreshQuick?: () => void
+  private refreshCardFields?: () => void
+
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    const group = (heading: string, items: SettingGroupItem[]): SettingDefinitionItem => ({
+      type: 'group',
+      heading,
+      cls: 'vl-settings',
+      items,
+    })
+    const section = (
+      name: string,
+      aliases: string[],
+      mount: (el: HTMLElement) => void | (() => void),
+    ): SettingDefinitionRender => ({
+      name,
+      aliases,
+      render: (row) => {
+        const el = row.settingEl
+        el.empty()
+        // Host phone rules for one setting row otherwise cascade into every nested control.
+        el.removeClass('setting-item')
+        el.addClass('vl-section')
+        const dispose = mount(el)
+        // Native search centers the entire row, which can exceed a phone screen.
+        const details = el.querySelector<HTMLDetailsElement>('.vl-service, .vl-quick-settings')
+        const reveal = () => {
+          if (!el.hasClass('is-flashing')) return
+          if (details) details.open = true
+          el.scrollIntoView({ block: 'start', behavior: 'instant' })
+        }
+        const observer = new MutationObserver(reveal)
+        observer.observe(el, { attributes: true, attributeFilter: ['class'] })
+        reveal()
+        return () => {
+          observer.disconnect()
+          dispose?.()
+          el.empty()
+        }
+      },
+    })
+    const l = this.lab
+    return [
+      group('词汇书', [section('打开词汇书', ['创建词汇书'], (el) => this.bookSettings(el))]),
+      group('AI 释义', [
+        section(
+          '模型与接口设置',
+          ['服务地址', '密钥', 'API Key', '释义风格', '补充提示词', '发送的原文范围'],
+          (el) => {
+            l.flow.settings(el)
+          },
+        ),
+      ]),
+      group('采集范围', [
+        section('采集范围与词条目录', ['文稿来源', '词条保存到', '词汇书保存到'], (el) =>
+          this.rangeSettings(el),
+        ),
+        { name: '包含子目录', control: { type: 'toggle', key: 'recursive' } },
+        {
+          name: '采集入口',
+          control: {
+            type: 'dropdown',
+            key: 'button',
+            options: { bottom: '底部按钮', float: '选区旁按钮', off: '仅命令或菜单' },
+          },
+        },
+        {
+          name: '悬浮词篓显示方式',
+          desc: '有草稿时固定在右下角，跟随导航栏收起和恢复。仅在本机生效。',
+          visible: () => shell(l.app.workspace) === 'native',
+          control: {
+            type: 'dropdown',
+            key: 'basket',
+            options: { auto: '跟随导航栏', hidden: '隐藏' },
+          },
+        },
+      ]),
+      group('查词', [
+        {
+          name: '轻点单词显示菜单',
+          desc: '默认长按选词后显示。已收录的链接仍可轻点回看。',
+          visible: Platform.isMobile,
+          control: { type: 'toggle', key: 'mobileTap' },
+        },
+        section('查词字段', ['查词'], (el) => {
+          this.refreshQuick = quickSettings(
+            el,
+            l.cfg,
+            () => void l.saveData(l.cfg).catch(() => new Notice('查词字段保存失败')),
+          )
+          return () => {
+            this.refreshQuick = undefined
+          }
+        }),
+      ]),
+      group('释义字段', [section('自定义字段', ['预设字段', '字段排序'], (el) => this.fields(el))]),
+      group('阅读外观', [
+        section('阅读外观与样式', ['链接颜色', '样式导入', '小窗', '卡片字段'], (el) => {
+          l.linkColor.settings(el)
+          l.appearance.settings(el)
+          this.refreshCardFields = l.flow.cardSettings(el)
+          return () => {
+            this.refreshCardFields = undefined
+          }
+        }),
+      ]),
+    ]
+  }
+  getControlValue(key: string) {
+    const l = this.lab
+    switch (key) {
+      case 'basket':
+        return basketMode(l.app) === 'hidden' ? 'hidden' : 'auto'
+      case 'mobileTap':
+        return l.cfg.mobileTap === true
+      case 'button':
+        return l.cfg.button
+      case 'recursive':
+        return l.cfg.recursive
+    }
+  }
+  async setControlValue(key: string, value: unknown) {
     const l = this.lab,
-      c = l.cfg,
-      container = this.containerEl
-    container.empty()
-    const el = container.createDiv('vl-settings')
+      c = l.cfg
+    if (value === this.getControlValue(key)) return
+    if (key === 'basket' && (value === 'auto' || value === 'hidden')) {
+      saveBasketMode(l.app, value)
+      l.flow.badges()
+      return
+    }
+    if (key === 'button' && (value === 'bottom' || value === 'float' || value === 'off')) {
+      c.button = value
+      c.mobileChoice = true
+    } else if ((key === 'mobileTap' || key === 'recursive') && typeof value === 'boolean')
+      c[key] = value
+    else return
+    await this.saveConfig(key === 'recursive')
+  }
+  private async saveConfig(scope: boolean) {
+    const l = this.lab
+    l.reset()
+    l.appearance.schedule()
+    if (scope) l.book.refresh()
+    l.flow.stop()
+    l.flow.active?.close()
+    l.flow.hide()
+    l.flow.badges()
+    this.refreshBook?.()
+    await l.saveData(l.cfg)
+  }
+  private bookSettings(el: HTMLElement) {
+    const l = this.lab,
+      c = l.cfg
     const book = el.createDiv('vl-range')
     const heading = book.createDiv('vl-range-head')
     heading.createSpan({ text: '词汇书' })
@@ -460,10 +664,6 @@ class Panel extends PluginSettingTab {
         ;(this.app as AppWithSettings).setting?.close?.()
       }
     }
-    new Setting(el).setName('AI 释义').setHeading()
-    l.flow.settings(el)
-    new Setting(el).setName('采集范围').setHeading()
-    const status = el.createEl('p')
     const update = () => {
       const dest = l.book.destination()
       launch.disabled = !dest
@@ -474,19 +674,26 @@ class Panel extends PluginSettingTab {
             ? '词汇书目录不存在，请重新选择'
             : '请先在下方选择文稿来源和词条保存目录'),
       )
+    }
+    this.refreshBook = update
+    update()
+    return () => {
+      this.refreshBook = undefined
+    }
+  }
+  private rangeSettings(el: HTMLElement) {
+    const l = this.lab,
+      c = l.cfg
+    const status = el.createEl('p')
+    const update = () => {
       status.hidden = valid(c, l.dir)
       status.setText('请选择有效且不同的来源和词条目录')
     }
-    const save = async () => {
-      l.reset()
-      l.appearance.schedule()
-      l.book.refresh()
-      l.flow.stop()
-      l.flow.active?.close()
-      l.flow.hide()
-      l.flow.badges()
+
+    update()
+    const save = () => {
       update()
-      await l.saveData(c)
+      return this.saveConfig(true)
     }
     const folders = () => {
       const out: string[] = []
@@ -585,52 +792,10 @@ class Panel extends PluginSettingTab {
         ranges.querySelector('.vl-picker')?.remove()
     })
     render()
-    new Setting(el).setName('包含子目录').addToggle((t) =>
-      t.setValue(c.recursive).onChange((v) => {
-        c.recursive = v
-        void save()
-      }),
-    )
-    new Setting(el).setName('采集入口').addDropdown((t) =>
-      t
-        .addOptions({ bottom: '底部按钮', float: '选区旁按钮', off: '仅命令或菜单' })
-        .setValue(c.button)
-        .onChange((v) => {
-          c.button = v as Config['button']
-          c.mobileChoice = true
-          void save()
-        }),
-    )
-    if (shell(l.app.workspace) === 'native')
-      new Setting(el)
-        .setName('悬浮词篓显示方式')
-        .setDesc('有草稿时固定在右下角，跟随导航栏收起和恢复。仅在本机生效。')
-        .addDropdown((t) =>
-          t
-            .addOptions({ auto: '跟随导航栏', hidden: '隐藏' })
-            .setValue(basketMode(l.app) === 'hidden' ? 'hidden' : 'auto')
-            .onChange((v) => {
-              saveBasketMode(l.app, v)
-              l.flow.badges()
-            }),
-        )
-    new Setting(el).setName('查词').setHeading()
-    if (Platform.isMobile)
-      new Setting(el)
-        .setName('轻点单词显示菜单')
-        .setDesc('默认长按选词后显示。已收录的链接仍可轻点回看。')
-        .addToggle((t) =>
-          t.setValue(c.mobileTap === true).onChange((v) => {
-            c.mobileTap = v
-            void save()
-          }),
-        )
-    const refreshQuick = quickSettings(
-      el,
-      c,
-      () => void l.saveData(c).catch(() => new Notice('查词字段保存失败')),
-    )
-    new Setting(el).setName('释义字段').setHeading()
+  }
+  private fields(el: HTMLElement) {
+    const l = this.lab,
+      c = l.cfg
     const box = el.createDiv('vl-def-fields')
     const names = (c.fields ??= [])
     const choices = el.createDiv('vl-presets')
@@ -648,9 +813,9 @@ class Panel extends PluginSettingTab {
           new Notice('字段保存失败，请重试')
         })
       drawFields()
-      l.appearance.previewFields(el)
-      refreshCardFields()
-      refreshQuick()
+      l.appearance.previewFields(this.containerEl)
+      this.refreshCardFields?.()
+      this.refreshQuick?.()
     }
     for (const [name, , , hint] of presets) {
       const b = choices.createEl('button', {
@@ -674,7 +839,7 @@ class Panel extends PluginSettingTab {
         setIcon(b.firstElementChild as HTMLElement, selected ? 'check' : 'plus')
       }
       names.forEach((name, i) => {
-        const row = new Setting(box).setName(name)
+        const row = new Setting(box).setName(name).setClass('vl-field-row')
         if (i > 0)
           row.addExtraButton((b) =>
             b
@@ -696,7 +861,10 @@ class Panel extends PluginSettingTab {
             }),
         )
       })
-      const add = new Setting(box).setName('自定义字段').setDesc('用于新义项，移除不影响已有笔记。')
+      const add = new Setting(box)
+        .setClass('vl-add-field')
+        .setName('自定义字段')
+        .setDesc('用于新义项，移除不影响已有笔记。')
       let input: HTMLInputElement
       const submit = () => {
         const key = input.value.trim().replace(/\s+/g, ' ')
@@ -730,10 +898,5 @@ class Panel extends PluginSettingTab {
       add.addButton((b) => b.setButtonText('添加').onClick(submit))
     }
     drawFields()
-    new Setting(el).setName('阅读外观').setHeading()
-    l.linkColor.settings(el)
-    l.appearance.settings(el)
-    const refreshCardFields = l.flow.cardSettings(el)
-    update()
   }
 }

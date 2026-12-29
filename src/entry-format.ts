@@ -27,6 +27,16 @@ export type Entry = {
   contexts: Context[]
   path: string
 }
+export function groupContexts(e: Entry) {
+  const bySense = new Map<string, Entry['contexts']>()
+  for (const context of e.contexts) {
+    const group = bySense.get(context.senseId)
+    if (group) group.push(context)
+    else bySense.set(context.senseId, [context])
+  }
+  return bySense
+}
+
 export type Job = {
   id: string
   path: string

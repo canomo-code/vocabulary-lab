@@ -92,7 +92,6 @@ export function buildEntryEditor(
       )
       try {
         await flow.store.editEntry(entry, draft)
-        flow.l.book.refresh()
         modal.close()
         new Notice('已更新 · ' + entry.lemma)
       } catch (e) {

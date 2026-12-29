@@ -1,6 +1,6 @@
 import { setIcon, type TFile } from 'obsidian'
 
-import type { Entry } from './store'
+import { groupContexts, type Entry } from './entry-format'
 const clean = (s: string) => s.normalize('NFC').trim().replace(/\s+/g, ' ')
 const fold = (s: string) => clean(s).toLowerCase()
 const labels = {
@@ -20,6 +20,7 @@ export function searchRows(entry: Entry) {
     const text = clean(value)
     if (text) rows.push({ kind, text, key: text.toLowerCase(), target: kind + '-' + id, detail })
   }
+  const bySense = groupContexts(entry)
   entry.senses.forEach((s, i) => {
     const sense = '义项 ' + (i + 1)
     add('zh', s.zh, s.id, sense)
@@ -27,9 +28,8 @@ export function searchRows(entry: Entry) {
     Object.entries(s.extra || {}).forEach(([name, value], i) =>
       add('extra', value, s.id + '-' + i, name + ' · ' + sense),
     )
-    entry.contexts
-      .filter((c) => c.senseId === s.id)
-      .forEach((c, j) => {
+    const contexts = bySense.get(s.id)
+    contexts?.forEach((c, j) => {
         const label = sense + ' · 例句 ' + (j + 1)
         add('example', c.sentence, c.id, label)
         add('meaning', c.meaning, c.id, label)
@@ -55,6 +55,39 @@ function snippet(el: HTMLElement, text: string, q: string, full = false) {
     start = i + q.length
   }
   el.appendText(text.slice(start, end) + (end < text.length ? '…' : ''))
+}
+
+type Candidates = { q: string; scope: string; ready: boolean; words: Hit[]; body: Hit[] }
+
+// Keep unranked candidates in file order. A longer prefix can change a word's rank.
+export function filterHits(words: Hit[], rows: Hit[][], q: string, scope: string, ready: boolean,
+  previous?: Candidates) {
+  const prior = previous && previous.scope === scope && previous.ready === ready &&
+    q.startsWith(previous.q) ? previous : undefined
+  const candidates: Candidates = { q, scope, ready, words: [], body: [] }
+  const exact: Hit[] = [], prefix: Hit[] = [], part: Hit[] = []
+  if (scope === 'all' || scope === 'word') {
+    for (const hit of prior?.words ?? words) {
+      const key = hit.row.key
+      if (key === q) exact.push(hit)
+      else if (key.startsWith(q)) prefix.push(hit)
+      else if (key.includes(q)) part.push(hit)
+      else continue
+      candidates.words.push(hit)
+    }
+  }
+  if (ready && scope !== 'word') {
+    if (prior) {
+      for (const hit of prior.body)
+        if (hit.row.key.includes(q)) candidates.body.push(hit)
+    } else {
+      for (const group of rows)
+        for (const hit of group)
+          if ((scope === 'all' || scope === hit.row.kind) && hit.row.key.includes(q))
+            candidates.body.push(hit)
+    }
+  }
+  return { candidates, matches: exact.concat(prefix, part, candidates.body) }
 }
 
 export function bookSearch(
@@ -88,12 +121,16 @@ export function bookSearch(
     const text = clean(file.basename.slice(4))
     return { index, row: { text, key: text.toLowerCase(), target: '', kind: 'word', detail: '' } }
   })
+  let restore: Hit | undefined
+  let previous: Candidates | undefined
   let matches: Hit[] = [],
     active = 0,
     ready = false,
     building = false,
-    failed = 0,
+
     query = ''
+  const failed = new Set<number>()
+  const revisions = new Map<number, number>()
   const rows: Hit[][] = []
   async function build() {
     if (building || ready) return
@@ -103,9 +140,13 @@ export function bookSearch(
       if (!current()) return
       await Promise.all(
         files.slice(start, start + 16).map(async (file, j) => {
+          const index = start + j
+          if (rows[index]) return
+          const revision = revisions.get(index)
           const fields = await readRows(file)
-          if (!fields) failed++
-          rows[start + j] = fields?.map((row) => ({ row, index: start + j })) || []
+          if (!current() || revision !== revisions.get(index)) return
+          if (!fields) failed.add(index)
+          rows[index] = fields?.map(row => ({ row, index })) || []
         }),
       )
       if (performance.now() - last > 5) {
@@ -114,7 +155,10 @@ export function bookSearch(
           status.setText(
             '正在索引正文 ' + Math.min(start + 16, files.length) + ' / ' + files.length,
           )
-        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+        // Yield to input without waiting for a display frame on newer WebViews.
+        const scheduler = (window as Window & { scheduler?: { yield?: () => Promise<void> } }).scheduler
+        if (scheduler?.yield) await scheduler.yield()
+        else await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
         last = performance.now()
       }
     }
@@ -125,10 +169,13 @@ export function bookSearch(
   const size = 8
   const hide = () => {
     menu.hidden = true
+    wrap.removeClass('vl-search-open')
     input.setAttribute('aria-expanded', 'false')
   }
   const reset = () => {
     hide()
+    previous = undefined
+    matches = []
     input.value = ''
     close.hidden = true
     input.blur()
@@ -140,11 +187,12 @@ export function bookSearch(
     void locate(item.index, item.row.target)
   }
   function draw() {
-    menu.empty()
+    const fragment = menu.ownerDocument.createDocumentFragment()
     menu.hidden = false
+    wrap.addClass('vl-search-open')
     input.setAttribute('aria-expanded', 'true')
     const start = Math.floor(active / size) * size
-    const top = menu.createDiv('vl-find-top')
+    const top = fragment.createDiv('vl-find-top')
     top.createSpan({
       text:
         (!ready && scope.value !== 'word'
@@ -152,7 +200,7 @@ export function bookSearch(
           : matches.length
             ? '共 ' + matches.length + ' 项'
             : '未找到匹配内容') +
-        (failed && scope.value !== 'word' ? ' · ' + failed + ' 条无法读取' : ''),
+        (failed.size && scope.value !== 'word' ? ' · ' + failed.size + ' 条无法读取' : ''),
       attr: { role: 'status' },
     })
     if (matches.length > size) {
@@ -161,12 +209,13 @@ export function bookSearch(
         setIcon(btn, d < 0 ? 'chevron-left' : 'chevron-right')
         btn.disabled = d < 0 ? start === 0 : start + size >= matches.length
         btn.onclick = () => {
+          restore = undefined
           active = start + d * size
           draw()
         }
       }
     }
-    const list = menu.createDiv('vl-find-list')
+    const list = fragment.createDiv('vl-find-list')
     matches.slice(start, start + size).forEach(({ row: item, index }, j) => {
       const i = start + j
       const b = list.createEl('button', { cls: 'vl-match', attr: { 'data-index': String(index) } })
@@ -188,43 +237,30 @@ export function bookSearch(
       b.toggleClass('is-active', active === i)
       b.onclick = () => choose(i)
     })
+    menu.replaceChildren(fragment)
     if (active === start) return
     const selected = list.querySelector<HTMLElement>('.is-active')
     if (selected)
       list.scrollTop = Math.max(0, selected.offsetTop + selected.offsetHeight - list.clientHeight)
   }
-  const search = (keep = false) => {
+  const search = (keep = false, target?: Hit) => {
+    if (!keep) restore = undefined
     const q = fold(input.value)
     close.hidden = !input.value
     if (!q) {
+      previous = undefined
+      matches = []
       hide()
       return
     }
     query = q
-    const exact: Hit[] = [],
-      prefix: Hit[] = [],
-      part: Hit[] = []
-    const scopeKey = scope.value
-    if (scopeKey === 'all' || scopeKey === 'word') {
-      for (const w of words) {
-        if (w.row.key === q) exact.push(w)
-        else if (w.row.key.startsWith(q)) prefix.push(w)
-        else if (w.row.key.includes(q)) part.push(w)
-      }
-    }
-    matches = exact.concat(prefix, part)
-    if (scopeKey !== 'word') {
-      if (!ready) void build()
-      else
-        for (let index = 0; index < rows.length; index++) {
-          for (const hit of rows[index]) {
-            const { row } = hit
-            if ((scopeKey === 'all' || scopeKey === row.kind) && row.key.includes(q))
-              matches.push(hit)
-          }
-        }
-    }
-    if (!keep) active = 0
+    const selected = target ?? (keep && matches[active])
+    const result = filterHits(words, rows, q, scope.value, ready, previous)
+    previous = result.candidates
+    matches = result.matches
+    active = selected ? Math.max(0, matches.findIndex(h => h.index === selected.index &&
+      h.row.target === selected.row.target)) : 0
+    if (scope.value !== 'word' && !ready) void build()
     draw()
   }
   input.oninput = () => search()
@@ -263,6 +299,7 @@ export function bookSearch(
       choose(active)
     } else if (matches.length && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
       e.preventDefault()
+      restore = undefined
       const previous = active
       active = (active + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length
       if (Math.floor(previous / size) !== Math.floor(active / size)) draw()
@@ -278,5 +315,20 @@ export function bookSearch(
       }
     }
   }
-  return bar
+  const update = (index: number, fields?: Row[]) => {
+    previous = undefined
+    if (!building && !ready) return
+    revisions.set(index, (revisions.get(index) ?? 0) + 1)
+    failed.delete(index)
+    rows[index] = fields?.map(row => ({ row, index })) ?? []
+    if (ready && !menu.hidden && scope.value !== 'word') {
+      if (!fields && matches[active]?.index === index) restore ??= matches[active]
+      if (fields && restore?.index === index) {
+        const target = restore
+        restore = undefined
+        search(true, target)
+      } else search(true)
+    }
+  }
+  return { bar, update }
 }

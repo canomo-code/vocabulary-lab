@@ -63,10 +63,11 @@
   max-height: 24vh;
   overflow: auto;
 }
+.vl-form .vl-quote mark,
 .vl-form mark,
-.vl-flash {
-  background: rgba(var(--color-yellow-rgb), 0.46) !important;
-  color: var(--text-normal) !important;
+body .vl-flash {
+  background: rgba(var(--color-yellow-rgb), 0.46);
+  color: var(--text-normal);
   border-radius: 3px;
 }
 .vl-actions {
@@ -135,6 +136,31 @@ button.vl-back {
 .modal-content textarea.vl-style-json {
   width: 100%;
 }
+/* Custom groups sit inside the host's rounded setting-items surface.
+   Inset the entire section once, including summaries and directory paths. */
+.vl-settings .setting-items > .vl-section {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 6px 20px;
+  overflow-wrap: anywhere;
+}
+.is-mobile .vl-settings .setting-items > .vl-section {
+  padding: 10px 14px;
+}
+.vl-settings .setting-items > .vl-section .setting-item {
+  padding-inline: 0;
+  margin-inline: 0;
+}
+.vl-settings .vl-section .vl-range-head {
+  flex-wrap: wrap;
+}
+.vl-settings .mod-toggle > .setting-item-info {
+  flex: 1 1 0;
+}
+.vl-settings .setting-item.mod-toggle > .setting-item-control {
+  width: auto;
+  flex: 0 0 auto;
+}
 .vl-settings .vl-book-location {
   overflow-wrap: anywhere;
 }
@@ -164,10 +190,6 @@ button.vl-back {
   max-width: min(46vw, 290px);
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.vl-key {
-  min-width: 0 !important;
-  max-width: min(39vw, 250px) !important;
 }
 .vl-settings .vl-key-save,
 .vl-inline .vl-key-save {
@@ -444,28 +466,27 @@ button.vl-back {
 .vl-form-scroll > * {
   flex-shrink: 0;
 }
-.vl-settings .setting-item-control:has(.vl-key),
-.vl-inline .setting-item-control:has(.vl-key) {
-  display: grid !important;
+.vl-settings .vl-key-row > .setting-item-control,
+.vl-inline .vl-key-row > .setting-item-control {
+  display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   width: 100%;
 }
-.vl-settings input.vl-key,
-.vl-inline input.vl-key {
-  width: 100% !important;
-  max-width: none !important;
+:is(.vl-settings, .vl-inline) .vl-key-row input.vl-key[type=password] {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
   padding-inline: 12px;
 }
-.vl-settings button.vl-key-save,
-.vl-inline button.vl-key-save {
-  width: auto !important;
-  padding-inline: 16px !important;
+:is(.vl-settings, .vl-inline) .vl-key-row button.vl-key-save {
+  width: auto;
+  padding-inline: 16px;
 }
-.vl-settings .setting-item:has(.vl-key) .setting-item-info {
+.vl-settings .setting-item.vl-key-row .setting-item-info {
   flex: 0 0 auto;
 }
-.is-mobile :is(.vl-settings, .vl-inline) .setting-item:has(.vl-key) {
+.is-mobile :is(.vl-settings, .vl-inline) .setting-item.vl-key-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
@@ -479,12 +500,12 @@ button.vl-back {
 .is-mobile .vl-settings .setting-item-control select {
   max-width: 100%;
 }
-.is-mobile .vl-settings .setting-item:has(select) {
+.is-mobile .vl-settings :is(.vl-dropdown, .setting-items > .setting-item:not(.mod-toggle, .setting-item-heading)) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
 }
-.is-mobile .vl-settings .setting-item:has(select) select {
+.is-mobile .vl-settings :is(.vl-dropdown, .setting-items > .setting-item:not(.mod-toggle, .setting-item-heading)) select {
   width: 100%;
   text-align: right;
 }
@@ -570,7 +591,7 @@ button.vl-back {
 }
 .vl-settings .setting-item,
 .vl-settings .vl-range {
-  padding: 10px 0 !important;
+  padding: 10px 0;
   align-items: center;
 }
 .vl-settings .setting-item-name,
@@ -636,14 +657,14 @@ button.vl-back {
   overflow: auto;
   overscroll-behavior: contain;
 }
-.vl-picker > div button {
+.vl-settings .vl-picker > div button {
   display: block;
   text-align: left;
-  width: 100% !important;
+  width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
-  color: var(--text-normal) !important;
-  min-height: 36px !important;
+  color: var(--text-normal);
+  min-height: 36px;
 }
 .vl-empty {
   padding: 6px 0;
@@ -665,11 +686,11 @@ button.vl-back {
   scroll-padding: 100px 0;
 }
 .vl-settings > .setting-item-heading {
-  padding-inline: 0 !important;
-  margin-inline: 0 !important;
+  padding-inline: 0;
+  margin-inline: 0;
 }
 .vl-settings .setting-item {
-  background: transparent !important;
+  background: transparent;
 }
 .vl-settings .vl-directory {
   background: var(--background-primary-alt);
@@ -685,7 +706,7 @@ button.vl-back {
   margin: 0;
 }
 .is-mobile .vl-settings .vl-picker button {
-  min-height: 40px !important;
+  min-height: 40px;
 }
 .vl-find {
   position: sticky;
@@ -855,7 +876,7 @@ button.vl-back {
 .is-mobile .vl-result-title small {
   font-size: 12px;
 }
-.vl-book-tools:has(.vl-matches:not([hidden])) ~ div .vl-found {
+.vl-pages.vl-search-open .vl-found {
   outline-color: transparent;
 }
 
@@ -1028,7 +1049,7 @@ button.vl-back {
   gap: 5px;
 }
 .is-mobile .vl-settings :is(.setting-item, .vl-range) {
-  padding-block: 6px !important;
+  padding-block: 6px;
 }
 .is-mobile .vl-settings > .setting-item-heading {
   margin-block: 14px 3px;
@@ -1040,15 +1061,15 @@ button.vl-back {
   outline-offset: -2px;
 }
 .is-mobile .vl-settings .vl-def-fields .setting-item {
-  display: grid !important;
+  display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 4px 8px;
   align-items: center;
-  padding-block: 4px !important;
+  padding-block: 4px;
 }
 .is-mobile .vl-settings .vl-def-fields .setting-item-control {
-  display: flex !important;
-  width: auto !important;
+  display: flex;
+  width: auto;
   margin: 0;
   flex-wrap: nowrap;
   align-items: center;
@@ -1059,20 +1080,20 @@ button.vl-back {
   height: 36px;
   padding: 8px;
 }
-.is-mobile .vl-settings .vl-def-fields .setting-item:has(.vl-field-name) {
+.is-mobile .vl-settings .vl-def-fields .setting-item.vl-add-field {
   grid-template-columns: 1fr;
 }
-.is-mobile .vl-settings .vl-def-fields .setting-item-control:has(.vl-field-name) {
-  display: grid !important;
+.is-mobile .vl-settings .vl-def-fields .vl-add-field > .setting-item-control {
+  display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
 }
-.is-mobile .vl-settings .vl-def-fields .setting-item-control:has(.vl-field-name) button {
-  width: auto !important;
+.is-mobile .vl-settings .vl-def-fields .vl-add-field > .setting-item-control button {
+  width: auto;
   padding: 0 14px;
 }
 .is-mobile .vl-settings .vl-def-fields input.vl-field-name {
-  width: 100% !important;
+  width: 100%;
 }
 .vl-settings .vl-presets {
   display: grid;
@@ -1394,7 +1415,7 @@ button.vl-back {
   background: var(--background-modifier-hover);
 }
 .vl-dialog .vl-quote mark {
-  background: var(--text-selection) !important;
+  background: var(--text-selection);
   font-weight: 600;
 }
 .vl-dialog .vl-sub small,
@@ -1589,9 +1610,6 @@ body.is-mobile:has(.workspace-drawer-backdrop) :is(.vl-card, .vl-word-actions) {
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
-.vl-settings .vl-ai-choice .setting-item-info {
-  display: contents;
-}
 .vl-settings .vl-ai-choice .setting-item-description {
   grid-row: 3;
   margin: 0;
@@ -1623,16 +1641,16 @@ body.is-mobile:has(.workspace-drawer-backdrop) :is(.vl-card, .vl-word-actions) {
 .vl-settings .vl-directory > button {
   flex: none;
 }
-.vl-settings .vl-card-settings .setting-item:has(select) {
-  padding-block: 5px !important;
+.vl-settings .vl-card-settings .setting-item.vl-dropdown {
+  padding-block: 5px;
 }
 .vl-settings .vl-card-settings .setting-item-control select.dropdown:not(.is-measuring) {
-  width: 9.5em !important;
+  width: 9.5em;
   min-width: 9.5em;
   text-align: left;
   text-align-last: left;
 }
-.is-mobile .vl-settings .setting-item:has(select):not(.vl-ai-choice) .setting-item-control {
+.is-mobile .vl-settings :is(.vl-dropdown, .setting-items > .setting-item:not(.mod-toggle, .setting-item-heading)):not(.vl-ai-choice) .setting-item-control {
   width: auto;
   gap: 5px;
   margin: 0;
@@ -1640,10 +1658,10 @@ body.is-mobile:has(.workspace-drawer-backdrop) :is(.vl-card, .vl-word-actions) {
 }
 .is-mobile
   .vl-settings
-  .setting-item:has(select):not(.vl-ai-choice)
+  :is(.vl-dropdown, .setting-items > .setting-item:not(.mod-toggle, .setting-item-heading)):not(.vl-ai-choice)
   .setting-item-control
   select.dropdown:not(.is-measuring) {
-  width: 9.5em !important;
+  width: 9.5em;
   min-width: 9.5em;
   text-align: left;
   text-align-last: left;
@@ -1671,7 +1689,7 @@ body.is-mobile:has(.workspace-drawer-backdrop) :is(.vl-card, .vl-word-actions) {
   min-width: 0;
   max-width: 100%;
 }
-.is-mobile .vl-settings .vl-options .setting-item:has(input[type='color']) {
+.is-mobile .vl-settings .vl-options .setting-item.vl-color-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
 }
@@ -1693,17 +1711,17 @@ body.is-mobile:has(.workspace-drawer-backdrop) :is(.vl-card, .vl-word-actions) {
 }
 .is-mobile
   .vl-settings
-  .setting-item:has(select, input[type='color'], .extra-setting-button)
+  .setting-item:is(.vl-dropdown, .vl-color-row, .vl-link-color, .vl-field-row)
   .setting-item-info,
 .is-mobile
   .vl-settings
-  .setting-item:has(select, input[type='color'], .extra-setting-button)
+  .setting-item:is(.vl-dropdown, .vl-color-row, .vl-link-color, .vl-field-row)
   .setting-item-control {
   align-self: center;
   margin-block: 0;
   padding-block: 0;
 }
-.is-mobile .vl-settings .setting-item:has(select) .setting-item-name {
+.is-mobile .vl-settings :is(.vl-dropdown, .setting-items > .setting-item:not(.mod-toggle, .setting-item-heading)) .setting-item-name {
   line-height: 1.4;
   margin: 0;
 }
@@ -1739,7 +1757,7 @@ body.is-mobile:has(.workspace-drawer-backdrop) :is(.vl-card, .vl-word-actions) {
   margin-bottom: 3px;
 }
 /* A lone collection property is shown under the headword in reading mode. */
-.markdown-preview-sizer.vl-entry:has(.el-h1 time.vl-collected)
+.markdown-preview-sizer.vl-entry.vl-dated
   .mod-header
   .metadata-container:has(.metadata-property[data-property-key='首次收录时间']:only-child) {
   display: none;
@@ -2506,13 +2524,17 @@ body.is-hidden-nav .vl-basket-area.vl-native-basket > button.vl-badge {
   border: none;
   border-radius: 999px;
   background: var(--background-modifier-hover);
-  background: color-mix(in srgb, var(--interactive-accent) 17%, var(--background-secondary));
   color: var(--text-accent);
-  color: color-mix(in srgb, var(--text-accent) 62%, var(--text-normal));
   box-shadow: none;
   font-size: var(--font-ui-medium);
   font-weight: var(--font-medium);
   white-space: normal;
+}
+@supports (color: color-mix(in srgb, black, white)) {
+  .vl-assistant-body .vl-assistant > button.vl-assistant-row {
+    background: color-mix(in srgb, var(--interactive-accent) 17%, var(--background-secondary));
+    color: color-mix(in srgb, var(--text-accent) 62%, var(--text-normal));
+  }
 }
 .vl-assistant-body .vl-assistant > button.vl-assistant-row:active {
   background: var(--interactive-accent);
@@ -2587,12 +2609,12 @@ body.is-hidden-nav .vl-basket-area.vl-native-basket > button.vl-badge {
 
 /* Keep host navigation and the overflow menu available in the book.
    The Markdown file's own controls return immediately in source mode. */
-.workspace-leaf-content:has(> .vl-reading-book) > .view-header
+.workspace-leaf-content.vl-book-leaf > .view-header
   :is(.view-header-title-container, .mod-bookmark, .mod-view-mode) {
   visibility: hidden;
   pointer-events: none;
 }
-.workspace-leaf-content:has(> .vl-reading-book) > .view-header .view-actions
+.workspace-leaf-content.vl-book-leaf > .view-header .view-actions
   :is(.mod-bookmark, .mod-view-mode) {
   display: none;
 }

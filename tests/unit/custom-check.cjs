@@ -49,7 +49,7 @@ Function(
         extra: { 常用搭配: 'weeping willow', unexpected: 'discard' },
       },
     )
-    return { ok: true, json: async () => ({ choices: [{ message: { content } }] }) }
+    return { status: 200, json: async () => ({ choices: [{ message: { content } }] }) }
   },
 )
 ;(async () => {

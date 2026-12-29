@@ -278,11 +278,64 @@ function parseResponse(text: string) {
 // Short-lived, per-vault reuse. Never retain authorization headers or article bodies.
 type Recent = Map<string, { until: number; value: Suggestion }>
 const recent = new WeakMap<App, Recent>()
-export function clearLookupCache(app: App) {
+const pending = new WeakMap<App, Set<AbortController>>()
+export function resetSuggestions(app: App) {
+  for (const request of pending.get(app) ?? []) request.abort()
+  pending.delete(app)
   recent.delete(app)
 }
 function copySuggestion(value: Suggestion) {
   return { ...value, extra: { ...value.extra } }
+}
+
+type Post = { method: string; headers: Record<string, string>; body: string }
+
+async function transport(
+  url: string,
+  official: boolean,
+  opts: Post,
+  signal: AbortSignal,
+): Promise<unknown> {
+  // requestUrl cannot enforce the redirect, credential and referrer policy of custom services.
+  const response = official
+    ? await requestUrl({ url, ...opts, throw: false }).then((r) => ({
+        status: r.status,
+        json: (): unknown => r.json,
+      }))
+    : await fetch(url, {
+        ...opts,
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        redirect: 'error',
+        signal,
+      })
+  const status = response.status
+  if (!(status >= 200 && status < 300)) throw Error('服务返回 HTTP ' + status)
+  try {
+    return await response.json()
+  } catch {
+    throw Error('无法解析模型结果')
+  }
+}
+
+async function send(app: App, url: string, official: boolean, opts: Post, signal: AbortSignal) {
+  if (signal.aborted) throw Error('请求已中断')
+  const controller = new AbortController()
+  const requests = pending.get(app) ?? new Set<AbortController>()
+  pending.set(app, requests)
+  requests.add(controller)
+  const cancel = () => controller.abort()
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    // Stop waiting even when the host cannot abort the underlying connection.
+    return await new Promise<unknown>((resolve, reject) => {
+      controller.signal.addEventListener('abort', () => reject(Error('请求已中断')), { once: true })
+      void transport(url, official, opts, controller.signal).then(resolve, reject)
+    })
+  } finally {
+    signal.removeEventListener('abort', cancel)
+    requests.delete(controller)
+  }
 }
 
 export async function suggest(
@@ -297,6 +350,7 @@ export async function suggest(
   targetSentence = '',
   quickKeys?: string[],
 ): Promise<Suggestion> {
+  if (signal.aborted) throw Error('请求已中断')
   const url = endpoint(service.url),
     key = app.secretStorage.getSecret(secret)
   if (!key || !service.model.trim()) throw Error('请先设置模型与密钥')
@@ -368,21 +422,8 @@ export async function suggest(
     const hit = cache.get(signature)
     if (hit && !signal.aborted) return copySuggestion(hit.value)
   }
-  const res = official
-    ? await requestUrl({ url, ...opts, throw: false }).then((r) => ({
-        ok: r.status === 200,
-        status: r.status,
-        json: async (): Promise<unknown> => r.json,
-      }))
-    : await fetch(url, {
-        ...opts,
-        credentials: 'omit',
-        referrerPolicy: 'no-referrer',
-        redirect: 'error',
-        signal,
-      })
-  if (!res.ok) throw Error('服务返回 HTTP ' + res.status)
-  const response = record(await res.json())
+  const response = record(await send(app, url, official, opts, signal))
+  if (signal.aborted) throw Error('请求已中断')
   const choice = record(firstItem(response?.choices))
   const text = record(choice?.message)?.content
   if (typeof text !== 'string') throw Error('无法解析模型结果')

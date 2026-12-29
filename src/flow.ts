@@ -1,4 +1,4 @@
-import { shell } from './layout'
+import { isElement, isNode, shell } from './layout'
 import { basketIcon } from './basket-icon'
 import { basketMode, basketTarget, floatBasket } from './mobile-basket'
 import { quickKeys, renderQuick } from './quick-fields'
@@ -11,7 +11,7 @@ import { setIcon, App, Modal, Notice, Platform, MarkdownView, Setting } from 'ob
 import { Store, Job, Entry } from './store'
 import {
   Service,
-  clearLookupCache,
+  resetSuggestions,
   suggest,
   endpoint,
   secret,
@@ -69,7 +69,7 @@ export class Flow {
   badge?: HTMLElement
   private removeFloat?: () => void
   active?: Modal
-  private saveNotice?: { hide: () => void }
+  private resultNotice?: { hide: () => void }
   private entryEditor?: Modal
   private confirmation?: Modal
   constructor(public l: Lab) {
@@ -90,6 +90,16 @@ export class Flow {
       (p) => this.inScope(p),
       () => this.l.cfg.folder,
     )
+    const vault = this.app.vault
+    l.registerEvent(vault.on('create', (f) => this.store.invalidateNames(f.path)))
+    l.registerEvent(vault.on('delete', (f) => this.store.invalidateNames(f.path)))
+    l.registerEvent(
+      vault.on('rename', (f, old) => {
+        this.store.invalidateNames(old)
+        this.store.invalidateNames(f.path)
+      }),
+    )
+    l.register(() => this.store.invalidateNames())
     const drafts: unknown = this.app.loadLocalStorage(key)
     this.drafts = Array.isArray(drafts) ? (drafts as Draft[]) : []
     for (const d of this.drafts) if (d.status === '分析中') d.status = '已中断，可重试'
@@ -131,12 +141,13 @@ export class Flow {
       }),
     )
     {
-      const observer = new MutationObserver(() => this.badges())
-      observer.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] })
+      const observer = new MutationObserver(this.scheduleBadges)
+      observer.observe(this.app.workspace.containerEl.ownerDocument.body, { attributes: true, attributeFilter: ['class', 'style'] })
       this.l.register(() => observer.disconnect())
-      this.l.registerDomEvent(window, 'resize', () => this.badges())
+      this.l.registerDomEvent(window, 'resize', this.scheduleBadges)
     }
     this.l.register(() => {
+      if (this.badgeFrame !== undefined) window.cancelAnimationFrame(this.badgeFrame)
       this.sizeObserver?.disconnect()
       this.removeFloat?.()
       this.stop()
@@ -144,10 +155,10 @@ export class Flow {
       this.hide()
       this.confirmation?.close()
       this.entryEditor?.close()
-      this.saveNotice?.hide()
+      this.resultNotice?.hide()
       this.active?.close()
     })
-    this.l.registerEvent(this.app.workspace.on('layout-change', () => this.badges()))
+    this.l.registerEvent(this.app.workspace.on('layout-change', this.scheduleBadges))
     this.bindLinks()
     this.badges()
   }
@@ -157,8 +168,10 @@ export class Flow {
   usable(d: Draft) {
     return this.inScope(d.path) && this.l.cfg.folder === d.folder
   }
+  private serviceRevision = 0
   stop() {
-    clearLookupCache(this.app)
+    this.serviceRevision++
+    resetSuggestions(this.app)
     if (this.lookupController) this.hide()
     for (const d of this.drafts) if (this.running.has(d.id)) d.status = '已中断，可重试'
     for (const x of this.running.values()) x.abort()
@@ -178,7 +191,19 @@ export class Flow {
   private observedHeader?: HTMLElement
   private pane?: HTMLElement
   refreshAssistant?: () => void
+  private badgeFrame?: number
+  private scheduleBadges = () => {
+    if (this.badgeFrame !== undefined || !this.l.enabled) return
+    this.badgeFrame = window.requestAnimationFrame(() => {
+      this.badgeFrame = undefined
+      if (this.l.enabled) this.badges()
+    })
+  }
   badges() {
+    if (this.badgeFrame !== undefined) {
+      window.cancelAnimationFrame(this.badgeFrame)
+      this.badgeFrame = undefined
+    }
     this.refreshAssistant?.()
     const view = this.l.current()
     const valid = this.l.ok(view)
@@ -187,12 +212,13 @@ export class Flow {
       : null
     const count = valid ? this.drafts.filter((d) => this.usable(d)).length : 0
     const layout = shell(this.app.workspace)
-    const header = layout === 'dock' ? actions?.closest<HTMLElement>('.view-header') ?? undefined : undefined
+    const header =
+      layout === 'dock' ? (actions?.closest<HTMLElement>('.view-header') ?? undefined) : undefined
     if (this.observedHeader !== header) {
       this.sizeObserver?.disconnect()
       this.observedHeader = header
       if (header) {
-        this.sizeObserver ??= new ResizeObserver(() => this.badges())
+        this.sizeObserver ??= new ResizeObserver(this.scheduleBadges)
         this.sizeObserver.observe(header)
         if (actions) this.sizeObserver.observe(actions)
       }
@@ -247,12 +273,7 @@ export class Flow {
       actions,
       '',
       () => {
-        // A sidebar WebView can retain focus even after native UI has been disabled.
-        // Modal chooses its document at construction, so restore the button's owner first.
-        const doc = badge.ownerDocument
-        if (activeDocument !== doc && activeDocument.body.hasClass('is-sidebar-web-view'))
-          doc.defaultView?.dispatchEvent(new Event('focus'))
-        this.list()
+        this.list(badge.ownerDocument)
       },
       'vl-badge',
     )
@@ -261,17 +282,19 @@ export class Flow {
     basketIcon(badge)
     return badge
   }
-  private openDraftModal(modal: Modal, sidebar?: Document) {
-    // Native sidebars can lose activeWindow when the previous modal closes.
-    if (sidebar && sidebar !== document && activeDocument !== sidebar)
-      sidebar.defaultView?.dispatchEvent(new Event('focus'))
-    modal.open()
+  private createModal(owner: Document = this.app.workspace.containerEl.ownerDocument) {
+    // Android may keep a hidden native sidebar active after it closes.
+    // Modal chooses its document in the constructor, before open().
+    if (Platform.isMobile && activeDocument !== owner &&
+        (activeDocument.body.hasClass('is-sidebar-web-view') || owner.body.hasClass('is-sidebar-web-view')))
+      owner.defaultView?.dispatchEvent(new Event('focus'))
+    return new Modal(this.app)
   }
   list(sidebar?: Document) {
-    this.saveNotice?.hide()
+    this.resultNotice?.hide()
     this.l.reset()
     this.hide()
-    const m = new Modal(this.app)
+    const m = this.createModal(sidebar)
     m.setTitle('词篓与草稿')
     this.active = m
     m.modalEl.addClass('vl-basket')
@@ -378,7 +401,7 @@ export class Flow {
     m.onClose = () => {
       if (this.refreshBasket === update) this.refreshBasket = undefined
     }
-    this.openDraftModal(m, sidebar)
+    m.open()
   }
   remove(d: Draft) {
     this.running.get(d.id)?.abort()
@@ -461,11 +484,11 @@ export class Flow {
   private lookupController?: AbortController
   private async quick(d: Draft, rect?: DOMRect, paragraph?: Element | null) {
     this.hide()
-    this.saveNotice?.hide()
+    this.resultNotice?.hide()
     const view = this.l.current()
     if (!view || view.file?.path !== d.path) return
     const pane = view.contentEl
-    const card = (this.menu = document.body.createDiv('vl-card vl-quick'))
+    const card = (this.menu = pane.ownerDocument.body.createDiv('vl-card vl-quick'))
     this.pinned = true
     const body = card.createDiv('vl-card-body')
     body.createEl('strong', { text: d.word })
@@ -554,6 +577,8 @@ export class Flow {
     alive = () => this.usable(d) && !signal.aborted,
     quick?: string[],
   ) {
+    const revision = this.serviceRevision
+    const current = () => revision === this.serviceRevision && alive()
     if (!d.lemma.trim()) throw Error('请先填写原形')
     const approved: unknown = this.app.loadLocalStorage('vl-approved-url')
     if (approved !== endpoint(this.service.url)) throw Error('地址变化，请重新保存密钥')
@@ -573,14 +598,14 @@ export class Flow {
     const index = before?.map.indexOf(d.col) ?? -1
     const col = before && after && before.visible === after.visible ? after.map[index] : undefined
     const hit = col != null && col >= 0 ? locate(text, d.row, col, d.word) : undefined
-    if (!alive() || source.path !== d.path || !hit || hit.context !== d.context)
+    if (!current() || source.path !== d.path || !hit || hit.context !== d.context)
       throw Error('原文有变化，请重新选词')
     const service = { ...this.service }
     const context = sourceContext(service, text, hit)
     const targetSentence =
       service.range === 'paragraph' || service.range === 'article' ? hit.sentence : ''
     let entry = quick ? undefined : await this.store.lookup(d.lemma)
-    if (!alive()) throw Error('请求已中断')
+    if (!current()) throw Error('请求已中断')
     if (this.app.loadLocalStorage('vl-approved-url') !== endpoint(service.url))
       throw Error('地址变化，请重新保存密钥')
     let a = await suggest(
@@ -595,12 +620,12 @@ export class Flow {
       targetSentence,
       quick,
     )
-    if (!alive()) throw Error('请求已中断')
+    if (!current()) throw Error('请求已中断')
     if (!quick && a.lemma.toLowerCase() !== d.lemma.toLowerCase() && !entry) {
       entry = await this.store.lookup(a.lemma)
       if (
         entry &&
-        alive() &&
+        current() &&
         this.app.loadLocalStorage('vl-approved-url') === endpoint(service.url)
       )
         a = await suggest(
@@ -615,7 +640,7 @@ export class Flow {
           targetSentence,
         )
     }
-    if (!alive()) throw Error('请求已中断')
+    if (!current()) throw Error('请求已中断')
     if (!quick && !a.phrase) a.phrase = d.phrase
     if (a.phrase && a.phrase !== d.word && a.lemma.includes(' ') && !d.word.includes(' '))
       a.lemma = root(d.word)
@@ -670,11 +695,12 @@ export class Flow {
       }
     }
   }
-  private showSaved(lemma: string, undo: () => void) {
-    this.saveNotice?.hide()
+  private showResult(lemma: string, undo?: () => void) {
+    this.resultNotice?.hide()
     const fragment = createFragment()
     const row = fragment.createDiv('vl-saved')
-    row.createSpan({ text: '已保存 · ' + lemma, attr: { title: lemma } })
+    const action = undo ? '保存' : '撤回'
+    row.createSpan({ text: '已' + action + ' · ' + lemma, attr: { title: lemma } })
     const notice = new Notice(fragment, 0)
     notice.messageEl.addClass('vl-saved-message')
     notice.containerEl.addClass('vl-saved-notice')
@@ -684,30 +710,39 @@ export class Flow {
       events.abort()
       window.clearTimeout(timer)
       notice.hide()
-      this.saveNotice = undefined
+      this.resultNotice = undefined
     }
     const timer = window.setTimeout(hide, 2200)
-    this.saveNotice = { hide }
-    btn(row, '撤回', () => {
-      hide()
-      if (this.l.enabled) undo()
-    })
+    this.resultNotice = { hide }
+    if (undo)
+      btn(row, '撤回', () => {
+        hide()
+        if (this.l.enabled) undo()
+      })
     const close = btn(row, '', hide, 'clickable-icon vl-dismiss')
-    close.setAttribute('aria-label', '关闭保存提示')
+    close.setAttribute('aria-label', '关闭' + action + '提示')
     setIcon(close, 'x')
+    const noticeDoc = notice.containerEl.ownerDocument
     const options = { capture: true, passive: true, signal: events.signal }
-    document.addEventListener(
+    noticeDoc.addEventListener(
       'pointerdown',
       (e) => {
         if (!notice.containerEl.contains(e.target as Node)) hide()
       },
       options,
     )
-    document.addEventListener('wheel', hide, options)
-    document.addEventListener(
+    // Restoring a rebuilt book's scrollTop also fires scroll. Dismiss on input
+    // instead: outside pointerdown covers touch swipes and scrollbar drags.
+    noticeDoc.addEventListener('wheel', hide, options)
+    noticeDoc.addEventListener(
       'keydown',
       (e) => {
         if (e.key === 'Escape') hide()
+        else if (
+          !notice.containerEl.contains(e.target as Node) &&
+          ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)
+        )
+          hide()
       },
       options,
     )
@@ -722,8 +757,8 @@ export class Flow {
       this.running.delete(d.id)
       d.status = '已转为手动填写'
     }
-    this.saveNotice?.hide()
-    const m = new Modal(this.app),
+    this.resultNotice?.hide()
+    const m = this.createModal(sidebar),
       el = m.contentEl
     this.active = m
     el.addClass('vl-form')
@@ -1048,7 +1083,7 @@ export class Flow {
           m.close()
           if (next() || !this.l.enabled) return
           if (d.update) new Notice('已更新 · ' + d.lemma, 1400)
-          else this.showSaved(d.lemma, () => this.confirmWithdraw(entry, d.id))
+          else this.showResult(d.lemma, () => this.confirmWithdraw(entry, d.id))
         } catch (e) {
           d.status = message(e)
           if (d.status.startsWith('词条已保存')) {
@@ -1080,7 +1115,7 @@ export class Flow {
       else if (!inline.childElementCount) save.click()
       return false
     })
-    this.openDraftModal(m, sidebar)
+    m.open()
     void refresh()
     if (auto) ai.click()
   }
@@ -1108,12 +1143,13 @@ export class Flow {
   }
   bindLinks() {
     const l = this.l
+    const mainDoc = l.app.workspace.containerEl.ownerDocument
     const match = (ev: MouseEvent) => {
       const el = ev.target
       const v = l.current()
       if (
         !v?.file ||
-        !(el instanceof Element) ||
+        !isElement(el) ||
         !v.contentEl.contains(el) ||
         el.closest('.internal-embed,.markdown-embed,.popover')
       )
@@ -1170,7 +1206,7 @@ export class Flow {
       !ev.shiftKey &&
       !ev.altKey
     l.registerDomEvent(
-      document,
+      mainDoc,
       'mouseover',
       (e) => {
         if (Platform.isMobile || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
@@ -1187,23 +1223,23 @@ export class Flow {
       true,
     )
     l.registerDomEvent(
-      document,
+      mainDoc,
       'mouseout',
       (e) => {
-        if (Platform.isMobile || this.pinned || !(e.target instanceof Element)) return
+        if (Platform.isMobile || this.pinned || !isElement(e.target)) return
         const a = e.target.closest('a.internal-link,.cm-hmd-internal-link,.cm-link-alias,.cm-link')
-        if (!a || (e.relatedTarget instanceof Node && a.contains(e.relatedTarget))) return
+        if (!a || (isNode(e.relatedTarget) && a.contains(e.relatedTarget))) return
         this.leave()
       },
       true,
     )
     l.registerDomEvent(
-      document,
+      mainDoc,
       'scroll',
       (e) => {
         if (
-          e.target instanceof Node &&
-          (e.target === document || l.current()?.contentEl.contains(e.target))
+          isNode(e.target) &&
+          (e.target === mainDoc || l.current()?.contentEl.contains(e.target))
         )
           this.hide()
       },
@@ -1211,10 +1247,10 @@ export class Flow {
     )
     l.registerDomEvent(window, 'resize', () => this.hide())
     l.registerDomEvent(
-      document,
+      mainDoc,
       'pointerdown',
       (e) => {
-        if (e.target instanceof Node && this.menu?.contains(e.target)) {
+        if (isNode(e.target) && this.menu?.contains(e.target)) {
           window.clearTimeout(this.timer)
           this.pinned = true
           return
@@ -1233,7 +1269,7 @@ export class Flow {
       true,
     )
     l.registerDomEvent(
-      document,
+      mainDoc,
       'click',
       (e) => {
         const x = match(e)
@@ -1250,7 +1286,7 @@ export class Flow {
       },
       true,
     )
-    l.registerDomEvent(document, 'keydown', (e) => {
+    l.registerDomEvent(mainDoc, 'keydown', (e) => {
       if (e.key === 'Escape') this.hide()
     })
   }
@@ -1327,7 +1363,7 @@ export class Flow {
     if (!this.l.enabled || !this.l.appearance.managed(entry.path)) return
     this.hide()
     this.entryEditor?.close()
-    const modal = (this.entryEditor = new Modal(this.app))
+    const modal = (this.entryEditor = this.createModal())
     buildEntryEditor(this, modal, entry, contextId, (id, dirty) => {
       this.confirmWithdraw(entry, id, () => modal.close(), dirty)
     })
@@ -1353,7 +1389,8 @@ export class Flow {
       ...this.service,
       range: this.service.range === 'word' ? 'word' : 'sentence',
     }
-    return suggest(
+    const revision = this.serviceRevision
+    const result = await suggest(
       this.app,
       service,
       c.word,
@@ -1363,11 +1400,19 @@ export class Flow {
       signal,
       this.l.cfg.fields || [],
     )
+    if (
+      signal.aborted ||
+      revision !== this.serviceRevision ||
+      !this.ready() ||
+      endpoint(service.url) !== endpoint(this.service.url)
+    )
+      throw Error('请求已中断')
+    return result
   }
   private confirmWithdraw(entry: Entry, initialId: string, done?: () => void, dirty = false) {
     this.hide()
     if (!entry.contexts.some((x) => x.id === initialId)) return
-    const modal = new Modal(this.app)
+    const modal = this.createModal()
     this.confirmation?.close()
     this.confirmation = modal
     modal.onClose = () => {
@@ -1411,7 +1456,7 @@ export class Flow {
       const same = entry.contexts.some((x) => x.id !== id && x.senseId === c.senseId)
       info.createEl('p', {
         text: last
-          ? '整篇词条（包括手写内容）将移入库内回收站 .trash。其他笔记中指向该词条的链接可能失效。'
+          ? '整篇词条（包括手写内容）将按 Obsidian 删除偏好处理，可能永久删除。其他笔记中指向该词条的链接可能失效。'
           : (same ? '仅移除此条例句。' : '同时移除该义项的默认释义，保留自定义字段和备注。') +
             '其余 ' +
             (entry.contexts.length - 1) +
@@ -1433,8 +1478,7 @@ export class Flow {
             selected.some((x) => x.id === d.id && d.path === x.path),
           ))
             this.remove(d)
-          this.l.book.refresh()
-          new Notice('已撤回 · ' + entry.lemma)
+          if (this.l.enabled) this.showResult(entry.lemma)
         } catch (e) {
           new Notice(message(e))
         }
@@ -1447,7 +1491,7 @@ export class Flow {
   }
   async card(path: string, id: string, source: string, a: HTMLElement, y?: number, pin = false) {
     this.hide()
-    this.saveNotice?.hide()
+    this.resultNotice?.hide()
     const token = this.generation
     this.anchor = a
     try {
@@ -1456,7 +1500,7 @@ export class Flow {
         c = e?.contexts.find((x) => x.id === id && x.path === source)
       if (
         token !== this.generation ||
-        document.querySelector('.modal-container') ||
+        a.ownerDocument.querySelector('.modal-container') ||
         !e ||
         !c ||
         !this.inScope(source) ||
@@ -1466,7 +1510,7 @@ export class Flow {
         return
       const s = e.senses.find((x) => x.id === c.senseId)!
       this.pinned = pin
-      const card = (this.menu = document.body.createDiv('vl-card'))
+      const card = (this.menu = a.ownerDocument.body.createDiv('vl-card'))
       const body = card.createDiv('vl-card-body')
       if (this.l.appearance.look.style !== 'plain') body.addClass('vl-entry')
       this.l.appearance.apply(body)
@@ -1520,7 +1564,7 @@ export class Flow {
     const options = el.createEl('details', { cls: 'vl-service' })
     const summary = options.createEl('summary', { text: svc.model + ' · 接口设置' })
     const status = el.createDiv('vl-status')
-    const line = new Setting(el).setName('API Key')
+    const line = new Setting(el).setName('API Key').setClass('vl-key-row')
     let off = () => {}
     const keyField = line.controlEl.createEl('input', { type: 'password', cls: 'vl-key' })
     keyField.autocomplete = 'off'
@@ -1533,6 +1577,7 @@ export class Flow {
       try {
         const address = endpoint(svc.url)
         if (!svc.model.trim()) throw Error()
+        this.stop()
         this.app.secretStorage.setSecret(secret, keyField.value.trim())
         this.app.saveLocalStorage('vl-approved-url', address)
         keyField.value = ''
@@ -1580,7 +1625,7 @@ export class Flow {
     el.append(options)
     if (!inline) {
       const style = new Setting(el).setName('释义风格').setClass('vl-ai-style')
-      style.settingEl.addClass('vl-ai-choice')
+      style.settingEl.addClass('vl-ai-choice', 'vl-dropdown')
       const previewStyle = () => {
         const option = explanationStyles[explanationStyle(svc.style)]
         style.setDesc(
@@ -1627,7 +1672,7 @@ export class Flow {
         })
       })
       const scope = new Setting(el).setName('发送的原文范围').setClass('vl-source-range')
-      scope.settingEl.addClass('vl-ai-choice')
+      scope.settingEl.addClass('vl-ai-choice', 'vl-dropdown')
       const describe = () => scope.setDesc(sourceRanges[svc.range || 'paragraph'].description)
       scope.addDropdown((d) => {
         d.selectEl.setAttribute('aria-label', '发送的原文范围')
@@ -1639,11 +1684,15 @@ export class Flow {
         })
       })
       describe()
+      // Keep the DOM and reading order aligned: label, control, explanation.
+      for (const row of [style, preference, scope]) row.controlEl.after(row.descEl)
       new Setting(el)
         .setName('采集时自动获取')
         .setDesc('直接编辑新词时自动预览 AI 建议。放入词篓时不发送请求。')
         .addToggle((t) => {
-          off = () => t.setValue(false)
+          off = () => {
+            t.setValue(false)
+          }
           t.setValue(svc.enabled).onChange((v) => {
             if (v && !this.ready()) {
               t.setValue(false)

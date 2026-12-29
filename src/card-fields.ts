@@ -34,7 +34,7 @@ export function cardFieldSettings(
     const names = standard()
     rows.empty()
     for (const name of new Set([...names, ...Object.keys(fields).filter(validLabel)])) {
-      const row = new Setting(rows).setName(name)
+      const row = new Setting(rows).setName(name).setClass('vl-dropdown')
       row.addDropdown((d) =>
         d
           .addOptions(placements)

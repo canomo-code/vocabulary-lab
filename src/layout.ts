@@ -1,5 +1,14 @@
 import { Platform, type Workspace } from 'obsidian'
 
+// Event targets may also be Window or another non-DOM object.
+export function isNode(target: EventTarget | null): target is Node {
+  return !!(target as Node | null)?.instanceOf?.(Node)
+}
+
+export function isElement(target: EventTarget | null): target is Element {
+  return !!(target as Node | null)?.instanceOf?.(Element)
+}
+
 export type Shell = 'native' | 'drawer' | 'dock'
 
 export function shell(ws: Workspace): Shell {

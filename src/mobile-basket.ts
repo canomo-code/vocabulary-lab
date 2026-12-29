@@ -17,7 +17,7 @@ export function basketTarget(
 }
 
 export function basketMode(app: App): BasketMode {
-  const value = app.loadLocalStorage(modeKey)
+  const value: unknown = app.loadLocalStorage(modeKey)
   return value === 'hidden' || value === 'float' ? value : 'auto'
 }
 

@@ -59,7 +59,7 @@ class AssistantView extends ItemView {
       const main = ws.getMostRecentLeaf(ws.rootSplit)
       ws.rightSplit.collapse()
       if (main) ws.setActiveLeaf(main, { focus: false })
-      if (activeDocument !== document && activeDocument.body.hasClass('is-sidebar-web-view'))
+      if (activeDocument !== ws.containerEl.ownerDocument && activeDocument.body.hasClass('is-sidebar-web-view'))
         window.dispatchEvent(new Event('focus'))
       await this.lab.book.open(main ?? undefined)
     } catch {

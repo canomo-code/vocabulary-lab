@@ -10,6 +10,7 @@ for (const test of [
   'appearance-check.cjs',
   'custom-check.cjs',
   'lookup-check.cjs',
+  'transport-check.cjs',
   'card-check.cjs',
   'card-position.cjs',
 ]) {

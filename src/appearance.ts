@@ -143,7 +143,7 @@ export class Appearance {
         this.clean.set(root, () => {
           observer.disconnect()
           clearLayout(root)
-          root.removeClass('vl-entry')
+          root.removeClass('vl-entry', 'vl-dated')
           delete root.dataset.vlStyle
           for (const k of variables) root.style.removeProperty('--vl-' + k)
           root.querySelectorAll('mark.vl-hit').forEach((x) => {
@@ -162,6 +162,7 @@ export class Appearance {
       clearLayout(root)
       const headingHost = root.querySelector<HTMLElement>('.el-h1 > h1')
       if (headingHost) this.l.flow.editButton(headingHost, entry)
+      root.toggleClass('vl-dated', !!headingHost && Number.isFinite(entry.collectedAt))
       if (Number.isFinite(entry.collectedAt)) {
         root.querySelector<HTMLElement>('.el-h1')?.createEl('time', {
           cls: 'vl-placed vl-collected',
@@ -331,7 +332,7 @@ export class Appearance {
       this.l.app.saveLocalStorage('vl-appearance', o)
       this.schedule()
     }
-    const row = new Setting(el).setName('词条样式').addDropdown((t) =>
+    const row = new Setting(el).setName('词条样式').setClass('vl-dropdown').addDropdown((t) =>
       t
         .addOptions(styleOptions)
         .setValue(o.style)
@@ -366,14 +367,14 @@ export class Appearance {
           }),
         )
     const color = new Setting(custom)
-      .setName('主题色')
+      .setName('主题色').setClass('vl-color-row')
       .controlEl.createEl('input', { type: 'color' })
     color.value = o.color
     color.oninput = () => {
       o.color = color.value
       change()
     }
-    new Setting(custom).setName('英文字体').addDropdown((t) =>
+    new Setting(custom).setName('英文字体').setClass('vl-dropdown').addDropdown((t) =>
       t
         .addOptions({ serif: '衬线', sans: '无衬线' })
         .setValue(o.font)

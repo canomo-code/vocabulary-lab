@@ -36,6 +36,14 @@ function reject(name, src, row, col, raw, rendered) {
   check(name, () => assert.equal(locate(src, row, col, raw, rendered), undefined))
 }
 // Independently specified rendered strings; columns count UTF-16 code units.
+for (const suffix of ['', ' ^src-abc']) {
+  check('trailing escapes ' + suffix, () => {
+    assert.deepEqual(projection('a\\' + suffix), { visible: 'a', map: [0] })
+    assert.equal(projection('a\\\\' + suffix).visible, 'a\\')
+    assert.equal(projection('a\\\\\\' + suffix), undefined)
+    assert.equal(projection('a\\\\\\\\' + suffix).visible, 'a\\\\')
+  })
+}
 const variants = [
   ['plain', 'The model uses neural signals.', 'The model uses neural signals.', 15],
   ['emphasis *', 'The model uses *neural* signals.', 'The model uses neural signals.', 16],

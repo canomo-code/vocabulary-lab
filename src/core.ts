@@ -186,7 +186,9 @@ function projectLine(line: string): Projection | string {
   if (/^\s*#/.test(line)) return '行首有标题或标签标记。请在普通正文段落中选词。'
   if (/^\s*\|/.test(line)) return '行首有表格竖线。请在表格外的正文中选词。'
   if (/^\s*(?:[-*+]\s|\d+[.)]\s)/.test(line)) return '选区在列表项中。请在列表外的正文中选词。'
-  return inline(line.replace(/[ \t]+\^[A-Za-z0-9-]+[ \t]*$/, '').replace(/(?<!\\)\\$/, ''))
+  const body = line.replace(/[ \t]+\^[A-Za-z0-9-]+[ \t]*$/, '')
+  // Only a single trailing backslash marks a hard break.
+  return inline(body.endsWith('\\') && !body.endsWith('\\\\') ? body.slice(0, -1) : body)
 }
 export function projection(line: string) {
   const result = projectLine(line)

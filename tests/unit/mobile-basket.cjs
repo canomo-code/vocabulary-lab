@@ -28,7 +28,10 @@ const actions = {
   ownerDocument: { defaultView: { getComputedStyle: (el) => el.style } },
   closest: () => header,
 }
-assert.equal(basketMode({ loadLocalStorage: () => null }), 'auto')
+for (const value of [null, undefined, {}, [], 'invalid', 'auto', 'hidden', 'float']) {
+  assert.equal(basketMode({ loadLocalStorage: () => value }),
+    value === 'hidden' || value === 'float' ? value : 'auto')
+}
 for (const host of [null, actions]) {
   for (const mode of ['auto', 'hidden', 'float']) {
     for (const count of [0, 1, 100]) {

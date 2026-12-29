@@ -1,3 +1,4 @@
+import { groupContexts } from './entry-format'
 import { bookNavigation } from './book-navigation'
 import { layoutFields, senseHosts } from './field-layout'
 import { bookSearch, searchRows } from './book-search'
@@ -9,6 +10,7 @@ import { entryHeader, localDateText, type Entry } from './store'
 type Segment = { start: number; end: number; height: number; estimated?: boolean }
 type Page = {
   files?: TFile[]
+  prepare?: (file: TFile) => ((entry: Entry) => void) | undefined
   chunks: Segment[]
   chrome?: ResizeObserver
   showNavigation?: () => void
@@ -24,6 +26,8 @@ export class Book {
   dates = new WeakMap<TFile, number>()
   parsed = new WeakMap<TFile, Entry>()
   fields = new WeakMap<TFile, ReturnType<typeof searchRows>>()
+  private revisions = new WeakMap<TFile, number>()
+  private reading = new WeakMap<TFile, Promise<Entry | null>>()
   timer = 0
   constructor(private l: Lab) {
     const { workspace: w, vault: v } = l.app
@@ -35,7 +39,7 @@ export class Book {
       w.on('file-open', (file) => {
         schedule()
         if (file?.name === '00_Vocabulary.md')
-          window.requestAnimationFrame(() => {
+          queueMicrotask(() => {
             if (l.enabled) this.sync()
           })
       }),
@@ -43,12 +47,10 @@ export class Book {
     l.registerEvent(w.on('layout-change', schedule))
     l.registerEvent(w.on('active-leaf-change', schedule))
     const changed = (f: { path: string }, old = '') => {
-      if (f instanceof TFile) {
-        this.dates.delete(f)
-        this.parsed.delete(f)
-        this.fields.delete(f)
-      }
-      if (l.appearance.managed(f.path) || l.appearance.managed(old)) this.refresh()
+      if (f instanceof TFile) this.invalidate(f)
+      const affectsFolder = (path: string) => !!path && (l.cfg.folder === path || l.cfg.folder.startsWith(path + '/'))
+      if (l.appearance.managed(f.path) || l.appearance.managed(old) ||
+        affectsFolder(f.path) || affectsFolder(old)) this.refresh()
       else schedule()
     }
     l.registerEvent(v.on('create', (f) => changed(f)))
@@ -56,12 +58,9 @@ export class Book {
     l.registerEvent(v.on('rename', changed))
     l.registerEvent(
       v.on('modify', (f) => {
-        if (l.appearance.managed(f.path)) changed(f)
-        else if (f instanceof TFile) {
-          this.dates.delete(f)
-          this.parsed.delete(f)
-          this.fields.delete(f)
-        }
+        if (!(f instanceof TFile)) return
+        this.invalidate(f)
+        if (l.appearance.managed(f.path) && this.pages.size) void this.patch(f)
       }),
     )
     l.register(() => {
@@ -94,6 +93,41 @@ export class Book {
     w.onLayoutReady(() => {
       if (l.enabled) schedule()
     })
+  }
+  private invalidate(file: TFile) {
+    this.revisions.set(file, (this.revisions.get(file) ?? 0) + 1)
+    this.reading.delete(file)
+    this.dates.delete(file)
+    this.parsed.delete(file)
+    this.fields.delete(file)
+  }
+  private loadEntry(file: TFile) {
+    const pending = this.reading.get(file)
+    if (pending) return pending
+    const job = this.l.flow.store.read(file.path, true).catch(() => null).finally(() => {
+      if (this.reading.get(file) === job) this.reading.delete(file)
+    })
+    this.reading.set(file, job)
+    return job
+  }
+  private async patch(file: TFile) {
+    const path = file.path
+    const revision = this.revisions.get(file)
+    const valid = () => this.l.enabled && this.revisions.get(file) === revision
+    try {
+      const updates = Array.from(this.pages.values(), page => page.prepare?.(file))
+      if (updates.some(update => !update)) return this.refresh()
+      const entry = await this.loadEntry(file)
+      if (!valid()) return
+      if (!entry || entry.path !== path || file.path !== path ||
+          this.l.app.vault.getAbstractFileByPath(path) !== file ||
+          !this.l.appearance.managed(path)) return this.refresh()
+      this.dates.set(file, entry.collectedAt)
+      this.fields.set(file, searchRows(entry))
+      for (const update of updates) update?.(entry)
+    } catch {
+      if (valid()) this.refresh()
+    }
   }
   private bookPaths() {
     const { cfg, dir } = this.l
@@ -140,7 +174,7 @@ export class Book {
       if (Platform.isMobile) {
         workspace.leftSplit.collapse()
         workspace.rightSplit.collapse()
-        if (activeDocument !== document && activeDocument.body.hasClass('is-sidebar-web-view'))
+        if (activeDocument !== workspace.containerEl.ownerDocument && activeDocument.body.hasClass('is-sidebar-web-view'))
           window.dispatchEvent(new Event('focus'))
       }
       const leaf =
@@ -232,6 +266,7 @@ export class Book {
     page.observer?.disconnect()
     page.root.remove()
     v.contentEl.removeClass('vl-reading-book')
+    v.containerEl.removeClass('vl-book-leaf')
     this.pages.delete(v)
   }
   refresh() {
@@ -245,6 +280,11 @@ export class Book {
         el.toggleClass('vl-entry', this.l.appearance.look.style !== 'plain')
         this.l.appearance.apply(el)
       }
+  }
+  private setReading(v: MarkdownView) {
+    const reading = v.getMode() === 'preview'
+    v.contentEl.toggleClass('vl-reading-book', reading)
+    v.containerEl.toggleClass('vl-book-leaf', reading)
   }
   sync() {
     const l = this.l
@@ -291,11 +331,11 @@ export class Book {
         }
         // A fully cached load can restore scrollTop synchronously. Show the
         // scroll container before measuring it, even on that fast path.
-        v.contentEl.toggleClass('vl-reading-book', v.getMode() === 'preview')
+        this.setReading(v)
         void this.load(v, page)
         continue
       }
-      v.contentEl.toggleClass('vl-reading-book', v.getMode() === 'preview')
+      this.setReading(v)
       if (v !== l.current() || v.getMode() !== 'preview') this.pages.get(v)?.showNavigation?.()
     }
     for (const view of this.pages.keys()) if (!live.has(view)) this.close(view)
@@ -359,6 +399,7 @@ export class Book {
       const pending = missing.filter((f) => {
         const memo = saved.get(f.path)
         if (
+          this.revisions.has(f) ||
           !memo ||
           memo[0] !== f.stat.mtime ||
           memo[1] !== f.stat.size ||
@@ -376,8 +417,9 @@ export class Book {
         while (current() && next < pending.length) {
           const f = pending[next++]
           if (!l.appearance.managed(f.path)) continue
+          const revision = this.revisions.get(f)
           const body = await l.app.vault.cachedRead(f).catch(() => '')
-          if (!current()) return
+          if (!current() || revision !== this.revisions.get(f)) return
           const header = entryHeader(body)
           if (header) this.dates.set(f, header.collectedAt)
           completed++
@@ -412,24 +454,19 @@ export class Book {
     let busy = false
     const failed = new Set<number>()
     const large = sorted.length > 36
+    // Limit layout work per scroll batch on phones. Sparse jumps keep coarse spacers.
+    const scrollBatch = Platform.isMobile ? 6 : 10
     // Share concurrent reads without retaining search-only entries in the display cache.
-    const reading = new WeakMap<TFile, Promise<Entry | null>>()
-    const loadEntry = (file: TFile) => {
-      const pending = reading.get(file)
-      if (pending) return pending
-      const job = l.flow.store
-        .read(file.path, true)
-        .catch(() => null)
-        .finally(() => reading.delete(file))
-      reading.set(file, job)
-      return job
-    }
+    const stamps = sorted.map(file => this.dates.get(file))
+    const indices = new Map(sorted.map((file, index) => [file, index]))
     const read = async (i: number) => {
       const file = sorted[i]
       if (!current() || !file || !l.appearance.managed(file.path)) return null
       const existing = this.parsed.get(file)
       if (existing) return existing
-      const entry = await loadEntry(file)
+      const revision = this.revisions.get(file)
+      const entry = await this.loadEntry(file)
+      if (revision !== this.revisions.get(file)) return null
       if (entry && current()) this.parsed.set(file, entry)
       return entry
     }
@@ -457,10 +494,15 @@ export class Book {
       if (mounted.has(box) || !current()) return
       const token = {}
       mounted.set(box, token)
-      const rows = await Promise.all(
-        Array.from({ length: seg.end - seg.start }, (_, j) => read(seg.start + j)),
-      )
-      if (!current() || mounted.get(box) !== token) return
+      const group = sorted.slice(seg.start, seg.end)
+      let rows: (Entry | null)[]
+      // A segment may be waiting on a slow neighbour when another row changes.
+      for (;;) {
+        const versions = group.map(file => this.revisions.get(file))
+        rows = await Promise.all(group.map((_, j) => read(seg.start + j)))
+        if (!current() || mounted.get(box) !== token) return
+        if (group.every((file, i) => versions[i] === this.revisions.get(file))) break
+      }
       const frag = createDiv()
       rows.forEach((entry, j) => {
         const index = seg.start + j
@@ -519,7 +561,7 @@ export class Book {
       page.observer?.unobserve(more)
       const seg = {
         start: page.count,
-        end: Math.min(page.count + (large && page.count ? 10 : 3), sorted.length),
+        end: Math.min(page.count + (large && page.count ? scrollBatch : 3), sorted.length),
         height: 0,
       }
       await mount(add(seg), seg)
@@ -530,7 +572,7 @@ export class Book {
     }
     more.onclick = () => void batch()
     let request = 0
-    const bar = bookSearch(
+    const { bar, update } = bookSearch(
       wrap,
       sorted,
       current,
@@ -538,8 +580,9 @@ export class Book {
         if (!current() || !l.appearance.managed(file.path)) return null
         const memo = this.fields.get(file)
         if (memo) return memo
-        const entry = this.parsed.get(file) ?? (await loadEntry(file))
-        if (!entry || !current()) return null
+        const revision = this.revisions.get(file)
+        const entry = this.parsed.get(file) ?? (await this.loadEntry(file))
+        if (!entry || !current() || revision !== this.revisions.get(file)) return null
         const fields = searchRows(entry)
         this.fields.set(file, fields)
         return fields
@@ -591,6 +634,37 @@ export class Book {
         if (!more.hidden) page.observer?.observe(more)
       },
     )
+    page.prepare = file => {
+      const index = indices.get(file)
+      if (index === undefined || !current() || folder.path !== l.cfg.folder) return
+      update(index)
+      return entry => {
+        if (!current()) return
+        if (entry.collectedAt !== stamps[index]) return this.refresh()
+        update(index, this.fields.get(file))
+        const old = entries.querySelector<HTMLElement>('[data-word-index="' + index + '"]')
+        if (!old) {
+          if (failed.has(index)) this.refresh()
+          return
+        }
+        const box = old.parentElement!
+        const segment = page.chunks[Number(box.dataset.segment)]
+        const frag = createDiv()
+        this.article(frag, entry, path, index)
+        const article = frag.firstElementChild as HTMLElement
+        article.dataset.wordIndex = String(index)
+        const before = old.getBoundingClientRect()
+        const above = before.bottom <= root.getBoundingClientRect().top + toolbar.offsetHeight + 4
+        const top = root.scrollTop
+        old.replaceWith(article)
+        this.parsed.set(file, entry)
+        segment.height = box.getBoundingClientRect().height || segment.height
+        if (above) {
+          root.scrollTop = top + article.getBoundingClientRect().height - before.height
+          rememberPosition()
+        }
+      }
+    }
     toolbar.append(bar)
     const search = bar.querySelector<HTMLInputElement>('input')!
     const results = bar.querySelector<HTMLElement>('.vl-matches')!
@@ -611,7 +685,10 @@ export class Book {
     const pos = this.positions.get(path)
     if (
       large &&
+      // At the top, render the first batch directly instead of waiting for
+      // IntersectionObserver to repopulate every previously visible segment.
       pos?.folder === folder.path &&
+      pos.top > 0 &&
       pos.chunks.every((c) => c.height > 0 && c.end <= sorted.length)
     ) {
       for (const seg of pos.chunks) add({ ...seg })
@@ -634,7 +711,7 @@ export class Book {
       ([item]) => {
         if (item.isIntersecting && !busy && !more.hidden) void batch()
       },
-      { root, rootMargin: large ? '0px 0px 900px' : '0px 0px 180px' },
+      { root, rootMargin: large && !Platform.isMobile ? '0px 0px 900px' : '0px 0px 180px' },
     )
     if (!more.hidden) page.observer.observe(more)
   }
@@ -670,12 +747,7 @@ export class Book {
     const hosts = e.senses.some((s) => s.extra && Object.keys(s.extra).length)
       ? new Map<string, ReturnType<typeof senseHosts>>()
       : null
-    const bySense = new Map<string, Entry['contexts']>()
-    for (const context of e.contexts) {
-      const group = bySense.get(context.senseId)
-      if (group) group.push(context)
-      else bySense.set(context.senseId, [context])
-    }
+    const bySense = groupContexts(e)
     for (const s of e.senses) {
       el.createDiv('el-h2').createEl('h2', { text: s.zh || '待补充' }).dataset.vlTarget =
         'zh-' + s.id

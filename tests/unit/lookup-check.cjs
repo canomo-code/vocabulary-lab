@@ -30,7 +30,7 @@ Function(
   () => ({
     requestUrl: async ({ body }) => ({ status: 200, json: respond(body) }),
   }),
-  async (url, { body }) => ({ ok: true, json: async () => respond(body) }),
+  async (url, { body }) => ({ status: 200, json: async () => respond(body) }),
 )
 const run = async (keys, result, opts = {}, app, context) => {
   reply = result
@@ -81,7 +81,7 @@ const run = async (keys, result, opts = {}, app, context) => {
   await run(six, full, { style: 'technical' }, app)
   await run(six, full, { range: 'article' }, app)
   await run(six, full, { range: 'article' }, app)
-  api.clearLookupCache(app)
+  api.resetSuggestions(app)
   await run(six, { ...full, zh: '' }, {}, app)
   await run(six, full, {}, app)
   assert.equal(sent.length, start + 8)

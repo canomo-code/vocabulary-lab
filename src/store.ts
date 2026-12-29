@@ -125,12 +125,31 @@ export class Store {
     requireOk(dir instanceof TFolder, '词条目录不存在')
     return dir
   }
-  private path(lemma: string) {
+  private names?: { dir: TFolder; path: string; items: Map<string, TFolder['children']> }
+  invalidateNames(path?: string) {
+    const base = this.names?.path
+    if (!base || !path || base === path || base.startsWith(path + '/') ||
+        path.slice(0, path.lastIndexOf('/')) === base) this.names = undefined
+  }
+  private path(lemma: string, preview = false) {
     const dir = this.dir(),
       name = filename(lemma, [])
     requireOk(name.endsWith('.md') && legal(name), '词条名称无效')
     const key = fold(name)
-    const hits = dir.children.filter((f) => fold(f.name) === key)
+    let hits
+    if (preview) {
+      if (this.names?.dir !== dir || this.names.path !== dir.path) {
+        const items = new Map<string, TFolder['children']>()
+        for (const child of dir.children) {
+          const id = fold(child.name)
+          const group = items.get(id)
+          if (group) group.push(child)
+          else items.set(id, [child])
+        }
+        this.names = { dir, path: dir.path, items }
+      }
+      hits = this.names.items.get(key) ?? []
+    } else hits = dir.children.filter((f) => fold(f.name) === key)
     requireOk(hits.length <= 1, conflict)
     return hits[0]?.path || dir.path + '/' + name
   }
@@ -152,7 +171,7 @@ export class Store {
     return this.view(f.path)?.editor.getValue() ?? (await this.app.vault.read(f))
   }
   async lookup(lemma: string) {
-    return this.read(this.path(lemma))
+    return this.read(this.path(lemma, true))
   }
   async read(path: string, cached = false): Promise<Entry | null> {
     if (!path.endsWith('.md')) path += '.md'
@@ -440,7 +459,24 @@ export class Store {
           check(await vault.read(file), body, body)
           guard()
           closed()
-          await vault.trash(file, false)
+          let result: unknown
+          let failure: Error | undefined
+          try {
+            result = await this.app.fileManager.trashFile(file)
+          } catch (error) {
+            failure = error instanceof Error ? error : Error('删除失败')
+          } finally {
+            this.invalidateNames()
+          }
+          const exists = await vault.adapter.exists(entry.path).catch(() => undefined)
+          const remaining = vault.getAbstractFileByPath(entry.path)
+          if (exists && remaining === file && file.path === entry.path)
+            throw failure ?? Error('词条未删除，请检查删除偏好或权限')
+          if (exists !== false || remaining || failure || result === false) {
+            // Never restore links to a missing, replaced or unverifiable target.
+            undo.length = 0
+            throw Error('删除状态异常，请核对词条文件和原文链接')
+          }
         } else await this.modify(file, guard, (t) => check(t, body, next), true)
       } catch (error) {
         let failed = false
@@ -502,7 +538,10 @@ export class Store {
       parse(next, target)
       return next
     }
-    if (!f) await vault.create(target, transform('', false))
+    if (!f) {
+      try { await vault.create(target, transform('', false)) }
+      finally { this.invalidateNames() }
+    }
     else {
       requireOk(f instanceof TFile, conflict)
       await this.modify(
