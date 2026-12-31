@@ -8,23 +8,33 @@ const labels = {
   extra: '自定义字段',
   zh: '中文释义',
   en: '英文释义',
+  pos: '词性',
   example: '原文例句',
   meaning: '文中意思',
 }
 type Kind = keyof typeof labels
+export const searchTarget = (kind: Kind, id: string) => kind + '-' + id
 type Row = { kind: Kind; text: string; key: string; target: string; detail: string }
 type Hit = { row: Row; index: number }
+export type BookFailure = 'unreadable' | 'invalid' | 'forbidden' | 'missing'
+export const failureText: Record<BookFailure, string> = {
+  unreadable: '暂不可读',
+  invalid: '格式异常',
+  forbidden: '无权限',
+  missing: '文件不存在或已变化',
+}
 export function searchRows(entry: Entry) {
   const rows: Row[] = []
   const add = (kind: Kind, value: string, id: string, detail: string) => {
     const text = clean(value)
-    if (text) rows.push({ kind, text, key: text.toLowerCase(), target: kind + '-' + id, detail })
+    if (text) rows.push({ kind, text, key: text.toLowerCase(), target: searchTarget(kind, id), detail })
   }
   const bySense = groupContexts(entry)
   entry.senses.forEach((s, i) => {
     const sense = '义项 ' + (i + 1)
     add('zh', s.zh, s.id, sense)
     add('en', s.en, s.id, sense)
+    add('pos', s.pos ?? '', s.id, sense)
     Object.entries(s.extra || {}).forEach(([name, value], i) =>
       add('extra', value, s.id + '-' + i, name + ' · ' + sense),
     )
@@ -61,7 +71,7 @@ type Candidates = { q: string; scope: string; ready: boolean; words: Hit[]; body
 
 // Keep the original example markup and link handlers intact, even when a
 // phrase spans the marked source word. Skip field labels and other senses.
-function matchRange(hit: HTMLElement, query: string) {
+function matchRange(hit: HTMLElement, query: string, offset?: number) {
   const value = hit.matches('article') ? hit.querySelector('h1 > a')
     : hit.matches('.vl-field') ? hit.lastElementChild
     : hit.querySelector('blockquote > p') ?? hit
@@ -70,11 +80,12 @@ function matchRange(hit: HTMLElement, query: string) {
   const walker = doc.createTreeWalker(value, NodeFilter.SHOW_TEXT)
   const nodes: Text[] = []
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!node.parentElement?.closest('strong, .vl-placed') || hit.matches('.vl-field'))
+    if (offset !== undefined || !node.parentElement?.closest('strong, .vl-placed') || hit.matches('.vl-field'))
       nodes.push(node as Text)
   }
   const text = nodes.map(node => node.data).join('')
-  let start = text.toLowerCase().indexOf(query)
+  let start = offset ?? text.toLowerCase().indexOf(query)
+  if (offset !== undefined && text.slice(start, start + query.length) !== query) return
   if (start < 0) return
   let end = start + query.length
   const range = doc.createRange()
@@ -89,10 +100,10 @@ function matchRange(hit: HTMLElement, query: string) {
   }
 }
 
-export function indicateMatch(hit: HTMLElement, query: string) {
+export function indicateMatch(hit: HTMLElement, query: string, offset?: number) {
   const win = hit.ownerDocument.defaultView
   const registry = win?.CSS.highlights
-  const range = registry && win.Highlight && matchRange(hit, query)
+  const range = registry && win.Highlight && matchRange(hit, query, offset)
   const name = 'vl-book-match'
   if (range) {
     if (!registry.has(name)) registry.set(name, new win.Highlight())
@@ -147,8 +158,9 @@ export function bookSearch(
   wrap: HTMLElement,
   files: TFile[],
   current: () => boolean,
-  readRows: (file: TFile) => Promise<Row[] | null>,
+  readRows: (file: TFile, retry: boolean) => Promise<Row[] | BookFailure | null>,
   locate: (index: number, target: string, query: string) => Promise<void>,
+  failures?: { change: (file: TFile, reason?: BookFailure) => void; open: (file: TFile) => void },
 ) {
   const bar = wrap.createDiv('vl-find')
   const icon = bar.createSpan()
@@ -170,10 +182,25 @@ export function bookSearch(
   setIcon(close, 'x')
   const menu = bar.createDiv('vl-matches')
   menu.hidden = close.hidden = true
-  const words: Hit[] = files.map((file, index) => {
+  type Slot = {
+    file: TFile
+    word: Hit
+    body: Hit[]
+    revision: number
+    state: 'unread' | 'success' | 'failed' | 'updating'
+  }
+  const byId: Slot[] = []
+  const slotFor = (file: TFile): Slot => {
     const text = clean(file.basename.slice(4))
-    return { index, row: { text, key: text.toLowerCase(), target: '', kind: 'word', detail: '' } }
-  })
+    const slot: Slot = { file, word: { index: byId.length, row: { text, key: text.toLowerCase(), target: '', kind: 'word', detail: '' } },
+      body: [], revision: 0, state: 'unread' }
+    byId.push(slot)
+    return slot
+  }
+  // A recovered header can insert a file before existing results. Hit IDs and
+  // in-flight revisions remain tied to the file while the displayed order changes.
+  const slots = files.map(slotFor)
+  const words = slots.map(slot => slot.word), rows = slots.map(slot => slot.body)
   let restore: Hit | undefined
   let previous: Candidates | undefined
   let matches: Hit[] = [],
@@ -182,42 +209,65 @@ export function bookSearch(
     building = false,
 
     query = ''
-  const failed = new Set<number>()
-  const revisions = new Map<number, number>()
-  const rows: Hit[][] = []
-  async function build() {
-    if (building || ready) return
+  const failed = new Map<Slot, BookFailure>()
+  const setRows = (slot: Slot, fields?: Row[] | BookFailure) => {
+    slot.body.length = 0
+    previous = undefined
+    if (typeof fields === 'string') {
+      slot.state = 'failed'
+      failed.set(slot, fields)
+      failures?.change(slot.file, fields)
+    } else {
+      slot.state = fields ? 'success' : 'updating'
+      failed.delete(slot)
+      failures?.change(slot.file)
+      for (const row of fields ?? []) slot.body.push({ row, index: slot.word.index })
+    }
+  }
+  async function build(retry?: Slot[]) {
+    if (building || ready !== !!retry || !current()) return
+    const batch = retry ?? slots.slice()
     building = true
     let last = performance.now()
-    for (let start = 0; start < files.length; start += 16) {
-      if (!current()) return
-      await Promise.all(
-        files.slice(start, start + 16).map(async (file, j) => {
-          const index = start + j
-          if (rows[index]) return
-          const revision = revisions.get(index)
-          const fields = await readRows(file)
-          if (!current() || revision !== revisions.get(index)) return
-          if (!fields) failed.add(index)
-          rows[index] = fields?.map(row => ({ row, index })) || []
-        }),
-      )
-      if (performance.now() - last > 5) {
-        const status = menu.querySelector<HTMLElement>('[role=status]')
-        if (!menu.hidden && scope.value !== 'word' && status)
-          status.setText(
-            '正在索引正文 ' + Math.min(start + 16, files.length) + ' / ' + files.length,
-          )
-        // Yield to input without waiting for a display frame on newer WebViews.
-        const scheduler = (window as Window & { scheduler?: { yield?: () => Promise<void> } }).scheduler
-        if (scheduler?.yield) await scheduler.yield()
-        else await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
-        last = performance.now()
+    try {
+      for (let start = 0; start < batch.length; start += 16) {
+        if (!current()) return
+        await Promise.all(batch.slice(start, start + 16).map(async slot => {
+          if (slot.state !== (retry ? 'failed' : 'unread')) return
+          const revision = slot.revision
+          let fields: Row[] | BookFailure | null
+          try {
+            fields = await readRows(slot.file, !!retry)
+          } catch {
+            fields = 'unreadable'
+          }
+          if (!current() || revision !== slot.revision) return
+          setRows(slot, fields ?? 'unreadable')
+        }))
+        if (!current()) return
+        if (performance.now() - last > 5) {
+          const status = menu.querySelector<HTMLElement>('[role=status]')
+          if (!menu.hidden && scope.value !== 'word' && status)
+            status.setText('正在索引正文 ' + Math.min(start + 16, batch.length) + ' / ' + batch.length)
+          const scheduler = (window as Window & { scheduler?: { yield?: () => Promise<void> } }).scheduler
+          if (scheduler?.yield) await scheduler.yield()
+          else await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+          last = performance.now()
+        }
+      }
+    } catch {
+      // A failed scheduling step must leave the unvisited rows retryable.
+      if (current()) for (const slot of batch) {
+        if (slot.state !== 'unread') continue
+        setRows(slot, 'unreadable')
+      }
+    } finally {
+      building = false
+      if (current()) {
+        ready = true
+        if (!menu.hidden && scope.value !== 'word') search(true)
       }
     }
-    if (!current()) return
-    ready = true
-    if (!menu.hidden && scope.value !== 'word') search(true)
   }
   const size = 8
   const hide = () => {
@@ -239,13 +289,16 @@ export function bookSearch(
     input.value = ''
     close.hidden = true
   }
-  const choose = (i: number) => {
+  let drawing = 0
+  const choose = (i: number, version = drawing) => {
+    if (!current() || menu.hidden || version !== drawing) return
     const item = matches[i]
     if (!item) return
     reset()
-    void locate(item.index, item.row.target, query)
+    void locate(slots.indexOf(byId[item.index]), item.row.target, query)
   }
   function draw() {
+    const version = ++drawing
     const fragment = menu.ownerDocument.createDocumentFragment()
     menu.hidden = false
     wrap.addClass('vl-search-open')
@@ -262,6 +315,15 @@ export function bookSearch(
         (failed.size && scope.value !== 'word' ? ' · ' + failed.size + ' 条无法读取' : ''),
       attr: { role: 'status' },
     })
+    if (ready && failed.size && scope.value !== 'word') {
+      const retry = top.createEl('button', { text: '重试未索引项' })
+      retry.disabled = building
+      retry.onclick = () => {
+        if (!current() || building || menu.hidden || version !== drawing) return
+        retry.disabled = true
+        void build([...failed.keys()])
+      }
+    }
     if (matches.length > size) {
       for (const d of [-1, 1]) {
         const btn = top.createEl('button', { attr: { 'aria-label': d < 0 ? '上一页' : '下一页' } })
@@ -274,27 +336,51 @@ export function bookSearch(
         }
       }
     }
+    if (ready && failed.size && scope.value !== 'word') {
+      const open = menu.querySelector<HTMLDetailsElement>('.vl-index-failures')?.open
+      const details = fragment.createEl('details', { cls: 'vl-index-failures' })
+      details.open = !!open
+      details.createEl('summary', { text: '未索引项 ' + failed.size })
+      const failuresList = details.createDiv('vl-index-failure-list')
+      for (const [slot, reason] of failed) {
+        const name = slot.file.path ?? slot.file.basename
+        const item = failuresList.createDiv('vl-index-failure')
+        item.dataset.path = name
+        item.createDiv({ text: failureText[reason] + '：' + name })
+        const retry = item.createEl('button', { cls: 'vl-index-retry', text: '重试', attr: { 'aria-label': '重试 ' + name } })
+        retry.disabled = building
+        retry.onclick = () => {
+          if (!current() || building || menu.hidden || version !== drawing) return
+          retry.disabled = true
+          return build([slot])
+        }
+        if (failures) item.createEl('button', { text: '打开原笔记' }).onclick = () => {
+          if (current() && !menu.hidden && version === drawing && failed.has(slot)) failures.open(slot.file)
+        }
+      }
+    }
     const list = fragment.createDiv('vl-find-list')
     matches.slice(start, start + size).forEach(({ row: item, index }, j) => {
       const i = start + j
-      const b = list.createEl('button', { cls: 'vl-match', attr: { 'data-index': String(index) } })
+      const slot = byId[index], rank = slots.indexOf(slot)
+      const b = list.createEl('button', { cls: 'vl-match', attr: { 'data-index': String(rank) } })
       b.dataset.target = item.target
       b.dataset.kind = item.kind
       const line = b.createSpan({ cls: 'vl-result-title' })
       const name = line.createSpan()
       if (item.kind === 'word') snippet(name, item.text, query, true)
-      else name.setText(words[index].row.text)
+      else name.setText(slot.word.row.text)
       line.createEl('small', {
         text:
           item.kind === 'word'
-            ? '第 ' + (index + 1) + ' 词'
+            ? '第 ' + (rank + 1) + ' 词'
             : item.kind === 'extra'
               ? item.detail
               : labels[item.kind] + ' · ' + item.detail,
       })
       if (item.kind !== 'word') snippet(b.createSpan({ cls: 'vl-snippet' }), item.text, query)
       b.toggleClass('is-active', active === i)
-      b.onclick = () => choose(i)
+      b.onclick = () => choose(i, version)
     })
     menu.replaceChildren(fragment)
     if (active === start) return
@@ -389,12 +475,11 @@ export function bookSearch(
       }
     }
   }
-  const update = (index: number, fields?: Row[]) => {
-    previous = undefined
-    if (!building && !ready) return
-    revisions.set(index, (revisions.get(index) ?? 0) + 1)
-    failed.delete(index)
-    rows[index] = fields?.map(row => ({ row, index })) ?? []
+  const update = (rank: number, fields?: Row[] | BookFailure) => {
+    if (!current()) return
+    const slot = slots[rank], index = slot.word.index
+    slot.revision++
+    setRows(slot, fields)
     if (ready && !menu.hidden && scope.value !== 'word') {
       if (!fields && matches[active]?.index === index) restore ??= matches[active]
       if (fields && restore?.index === index) {
@@ -404,5 +489,14 @@ export function bookSearch(
       } else search(true)
     }
   }
-  return { bar, update }
+  const insert = (rank: number, file: TFile, fields: Row[] | BookFailure) => {
+    if (!current()) return
+    const slot = slotFor(file)
+    slots.splice(rank, 0, slot)
+    words.splice(rank, 0, slot.word)
+    rows.splice(rank, 0, slot.body)
+    setRows(slot, fields)
+    if (!menu.hidden) search(true)
+  }
+  return { bar, update, insert }
 }

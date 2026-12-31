@@ -240,6 +240,69 @@ export function locate(src: string, row: number, column: number, raw: string, re
   return typeof result === 'string' ? undefined : result
 }
 
+// Stop at the matching delimiter. With crossed or unfinished markers the rest
+// of the document is uncertain, even if the selection itself looks like prose.
+function commentEnd(text: string, from: number, opener: string) {
+  const close = opener === '%%' ? '%%' : '-->'
+  const end = text.indexOf(close, from)
+  if (end < 0) return text.length
+  const inner = text.slice(from, end)
+  if (opener === '<!--') {
+    if (inner.includes('<!--') || (inner.match(/%%/g) ?? []).length % 2) return text.length
+  } else {
+    let html = false
+    for (const [tag] of inner.matchAll(/<!--|-->/g)) {
+      if (html && tag === '<!--') return text.length
+      html = tag === '<!--'
+    }
+    if (html) return text.length
+  }
+  return end + close.length
+}
+
+// Request-only projection. The original hit remains the draft and save coordinate system.
+export function excerptSource(text: string, hit: NonNullable<ReturnType<typeof locate>>) {
+  let body = 0
+  if (/^\uFEFF?---[ \t]*(?:\r?\n|$)/.test(text)) {
+    const end = /\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text)
+    if (!end) return
+    body = end.index + end[0].length
+  }
+  if (!body && !/%%|<!--/.test(text)) return { document: text, ...hit }
+
+  // Advance over the actual line endings, including both code units of CRLF.
+  let lineStart = 0
+  for (let row = 0; row < hit.row; row++) lineStart = text.indexOf('\n', lineStart) + 1
+  const start = lineStart + hit.col
+  if (start < body) return
+  // One whitespace marker per run keeps a masked line prefix from looking like
+  // four-space code indentation. All remaining UTF-16 columns are ordinary spaces.
+  const mask = (span: string) =>
+    span.replace(/[^\r\n]+/g, (run) => '\u00a0' + ' '.repeat(run.length - 1))
+  const parts = [mask(text.slice(0, body))]
+  const opening = /%%|<!--/g
+  let cursor = body
+  opening.lastIndex = body
+  for (let match; (match = opening.exec(text)); ) {
+    const until = commentEnd(text, opening.lastIndex, match[0])
+    if (start < until && start + hit.word.length > match.index) return
+    parts.push(text.slice(cursor, match.index), mask(text.slice(match.index, until)))
+    cursor = opening.lastIndex = until
+  }
+  parts.push(text.slice(cursor))
+  const document = parts.join('')
+  const clean = locate(document, hit.row, hit.col, hit.word)
+  if (!clean || clean.row !== hit.row || clean.col !== hit.col || clean.word !== hit.word) return
+  const compact = (s: string) =>
+    s.replace(/[ \t\u00a0]+/g, (gap) => (gap.includes('\u00a0') ? ' ' : gap)).trim()
+  return {
+    document: compact(document),
+    word: clean.word,
+    sentence: compact(clean.sentence),
+    context: compact(clean.context),
+  }
+}
+
 export function locateSelection(
   src: string,
   row: number,

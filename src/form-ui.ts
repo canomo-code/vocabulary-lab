@@ -55,6 +55,14 @@ export function bindForm({
       t.scrollIntoView({ block: 'nearest' })
   }
   scroll.addEventListener('focusin', focusField)
+  const blurField = () => {
+    const focused = modal.modalEl.ownerDocument.activeElement
+    if (focused?.instanceOf(HTMLElement) && modal.modalEl.contains(focused)) focused.blur()
+  }
+  // A tap on blank space ends input. Let controls handle their own focus and clicks.
+  modal.modalEl.addEventListener('click', (event) => {
+    if (!(event.target as Element).closest('input, textarea, select, label, button, a, summary')) blurField()
+  }, true)
   let controller: AbortController | undefined,
     timer = 0
   function resetAI() {
@@ -131,8 +139,7 @@ export function bindForm({
     applied.empty()
     status.empty()
     scroll.scrollTop = 0
-    const focused = modal.modalEl.ownerDocument.activeElement
-    if (focused?.instanceOf(HTMLElement) && modal.modalEl.contains(focused)) focused.blur()
+    blurField()
     if (!flow.ready()) {
       flow.settings(inline, true, () => {
         resetAI()

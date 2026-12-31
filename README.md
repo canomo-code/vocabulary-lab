@@ -1,10 +1,10 @@
 # Vocabulary Lab
 
-[中文说明](#中文说明) · [Install in Obsidian](https://community.obsidian.md/plugins/vocabulary-lab) · [Download ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.38/downloads/vocabulary-lab-0.19.38.zip) · [Release notes](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.38) · [Issues](https://github.com/canomo-code/vocabulary-lab/issues)
+[中文说明](#中文说明) · [Install in Obsidian](https://community.obsidian.md/plugins/vocabulary-lab) · [Download ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.75/downloads/vocabulary-lab-0.19.75.zip) · [Release notes](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.75) · [Issues](https://github.com/canomo-code/vocabulary-lab/issues)
 
 Vocabulary Lab helps you learn English from the notes you read in Obsidian. Save a word or phrase with its sentence, group examples by meaning, and follow each example back to its source paragraph. You can collect, edit, search, and review vocabulary offline without an account or API key.
 
-**Version 0.19.38** · Obsidian 1.14.4 or later · Chinese interface · Tested on Windows and Android · iOS untested
+**Version 0.19.75** · Obsidian 1.14.4 or later · Chinese interface · Tested on Windows and Android · iOS untested
 
 <p align="center">
   <img src="docs/images/android/menu.png" width="300" alt="Tap bank in a reading note to look it up, edit it, or keep a draft">
@@ -35,7 +35,7 @@ When you read *The bank approved the loan*, save **bank** under a new sense, *�
 <details>
 <summary>Manual installation and updates</summary>
 
-Extract the [installation ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.38/downloads/vocabulary-lab-0.19.38.zip) into your vault’s `.obsidian/plugins/` folder. Check that `main.js`, `manifest.json`, and `styles.css` sit directly inside `.obsidian/plugins/vocabulary-lab/`. Restart Obsidian and enable the plugin.
+Extract the [installation ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.75/downloads/vocabulary-lab-0.19.75.zip) into your vault’s `.obsidian/plugins/` folder. Check that `main.js`, `manifest.json`, and `styles.css` sit directly inside `.obsidian/plugins/vocabulary-lab/`. Restart Obsidian and enable the plugin.
 
 For manual updates, disable the plugin, replace those three files, and keep `data.json`. Update every device before editing shared notes. Versions earlier than 0.19.0 cannot read the v3 entry format.
 
@@ -48,6 +48,8 @@ For manual updates, disable the plugin, replace those three files, and keep `dat
 | **查词** · Look up | Request an AI definition. Close the result without changing your notes, or transfer it to the editor or basket. |
 | **收集并编辑** · Collect and edit | Check the headword, choose or create a sense, and review the sentence before saving. Automatic AI suggestions are off by default. |
 | **放入词篓** · Add to basket | Keep a draft on this device without calling AI or editing the source. Run **词篓与草稿** to resume. |
+
+In the basket, use **×** beside a word to remove a draft, or choose **管理** to select several. Tap **撤销** to undo the removal. Removing a draft leaves the source and saved entries intact. When you finish editing, the basket reopens at the same scroll position.
 
 A source folder is enough for lookup and drafts. Choose an entry folder before saving. Enable **包含子目录** to include subfolders. Use **打开词汇助手** to review drafts in the sidebar or open the book.
 
@@ -72,7 +74,7 @@ Under **AI 释义**, configure DeepSeek or a compatible Chat Completions service
 
 ## 中文说明
 
-[社区安装](https://community.obsidian.md/plugins/vocabulary-lab) · [下载 0.19.38 安装包](https://github.com/canomo-code/vocabulary-lab/raw/0.19.38/downloads/vocabulary-lab-0.19.38.zip) · [版本说明](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.38) · [安装与更新](#安装与更新) · [首次收录](#首次收录) · [AI 与隐私](#ai-与隐私) · [常见问题](#常见问题)
+[社区安装](https://community.obsidian.md/plugins/vocabulary-lab) · [下载 0.19.75 安装包](https://github.com/canomo-code/vocabulary-lab/raw/0.19.75/downloads/vocabulary-lab-0.19.75.zip) · [版本说明](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.75) · [安装与更新](#安装与更新) · [首次收录](#首次收录) · [AI 与隐私](#ai-与隐私) · [常见问题](#常见问题)
 
 Vocabulary Lab 是一款用于英文阅读和听力文稿学习的 Obsidian 插件。你可以在原文中收录单词和短语，按义项整理例句，复习时从每条例句返回对应段落。词条以 Markdown 笔记保存在当前库中，手动收录、编辑、检索和复习均可离线完成。
 
@@ -189,6 +191,7 @@ They sat on the [[Words/VOC-bank#^ctx-a123|bank]] of the river. ^src-a123
 只设置「文稿来源」即可查词和暂存。保存前需指定词条目录。未绑定目录的草稿会关联到为该来源首次配置的有效词条目录，之后更换目录不会迁移已有草稿。
 
 - 运行 **词篓与草稿** 可继续编辑。有多条草稿时，选择 **连续编辑** 即可逐条核对。运行 **打开词汇助手** 可在右侧栏查看草稿或打开词汇书。
+- 点单词右侧的 **×** 可移出草稿，点 **管理** 可多选移出。误操作时点提示中的 **撤销**。移出草稿不会修改原文或已收录词条。编辑结束后会回到词篓原来的位置。
 - 使用原生移动界面时，有草稿的文稿右下角会显示悬浮词篓，随导航栏收起和恢复。传统布局使用标题栏按钮。
 - 在 **选词与词篓** 中可调整菜单位置和悬浮词篓，手机上还可关闭「轻点单词唤起」。关闭「显示选词菜单」后，仍可通过编辑器右键菜单或命令面板操作。
 

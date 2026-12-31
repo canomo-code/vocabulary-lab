@@ -1,4 +1,5 @@
 import { App, requestUrl } from 'obsidian'
+import { excerptSource, type locate } from './core'
 import type { Sense } from './store'
 export const sourceRanges = {
   word: {
@@ -11,11 +12,11 @@ export const sourceRanges = {
   },
   paragraph: {
     label: '所在段落',
-    description: '发送当前自然段或时间戳段落，最多 4,000 字符。',
+    description: '发送当前自然段或时间戳段落，连同必要时附加的目标句，合计最多 4,000 字符。',
   },
   article: {
     label: '当前文章正文',
-    description: '发送当前文稿的正文，排除笔记属性，最多 24,000 字符。',
+    description: '发送排除笔记属性和注释的正文，连同必要时附加的目标句，合计最多 24,000 字符。',
   },
 } as const
 export const explanationStyles = {
@@ -69,25 +70,28 @@ export type Service = {
   range?: keyof typeof sourceRanges
 }
 
-export function sourceContext(
+export function prepareExcerpt(
   service: Service,
-  document: string,
-  hit: { word: string; sentence: string; context: string },
+  text: string,
+  hit: NonNullable<ReturnType<typeof locate>>,
 ) {
+  const source = excerptSource(text, hit)
+  if (!source) throw Error('原文范围无法确认，请重新选词或手填')
   switch (service.range) {
     case 'word':
-      return hit.word
+      return { context: source.word, targetSentence: '' }
     case 'sentence':
-      return hit.sentence
+      return { context: source.sentence, targetSentence: '' }
     case 'article':
-      return document
-        .replace(/^\uFEFF?---[ \t]*\r?\n(?:[^\n]*\n)*?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/, '')
-        .replace(/<!--[\s\S]*?(?:-->|$)|%%[\s\S]*?(?:%%|$)/g, '')
-        .replace(/\[\[[^\]\n|]+\|([^\]\n]+)\]\]/g, '$1')
-        .replace(/ +\^[a-zA-Z0-9-]+[ \t]*$/gm, '')
-        .trim()
+      return {
+        context: source.document
+          .replace(/\[\[[^\]\n|]+\|([^\]\n]+)\]\]/g, '$1')
+          .replace(/ +\^[a-zA-Z0-9-]+[ \t]*$/gm, '')
+          .trim(),
+        targetSentence: source.sentence,
+      }
     default:
-      return hit.context
+      return { context: source.context, targetSentence: source.sentence }
   }
 }
 export type Suggestion = {
@@ -354,9 +358,19 @@ export async function suggest(
   const url = endpoint(service.url),
     key = app.secretStorage.getSecret(secret)
   if (!key || !service.model.trim()) throw Error('请先设置模型与密钥')
-  const limit = service.range === 'article' ? 24000 : 4000
+  const range = service.range ?? 'paragraph'
+  const limit = range === 'article' ? 24000 : 4000
   if (!context.trim()) throw Error('上下文为空，请手动填写')
   if (context.length > limit) throw Error('原文范围超过 ' + limit + ' 字符，请缩小范围或手动填写')
+  // Keep the cleaned sentence for phrase validation even when its extra copy is omitted.
+  const selected = range === 'paragraph' || range === 'article' ? targetSentence : ''
+  const attachTarget = needsTarget(context, word, selected)
+  if (attachTarget && context.length + selected.length > limit)
+    throw Error('原文范围与目标句合计超过 ' + limit + ' 字符，请缩小范围或手动填写')
+  const excerpt = {
+    ...(range === 'word' ? {} : { context }),
+    ...(attachTarget ? { targetSentence: selected } : {}),
+  }
   const lookup = quickKeys ? lookupPlan(service, quickKeys) : undefined
   if (lookup) names = lookup.names
   const preference = preferenceText(service.preference)
@@ -371,10 +385,7 @@ export async function suggest(
   const fields = {
     ...(preference ? { preference } : {}),
     ...(names.length ? { extraFields: names } : {}),
-    ...(service.range === 'word' ? {} : { context }),
-    ...(service.range !== 'word' && needsTarget(context, word, targetSentence)
-      ? { targetSentence }
-      : {}),
+    ...excerpt,
     word,
     ...(!lookup && lemma && lemma !== word ? { lemma } : {}),
     ...(!lookup && senses.length
@@ -440,7 +451,7 @@ export async function suggest(
   )
     throw Error('无法解析模型结果')
   const phrase = val('phrase')
-  const source = service.range === 'word' ? '' : targetSentence || context
+  const source = range === 'word' ? '' : selected || context
   const value: Suggestion = {
     extra: Object.fromEntries(names.map((name) => [name, modelText(extra?.[name])])),
     lemma: canonical,

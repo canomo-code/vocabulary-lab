@@ -1,3 +1,4 @@
+import { groupContexts } from './entry-format'
 import { isElement, isNode, shell } from './layout'
 import { basketIcon } from './basket-icon'
 import { basketMode, basketTarget, floatBasket } from './mobile-basket'
@@ -8,7 +9,8 @@ import { buildEntryEditor } from './entry-editor'
 import { cardFieldSettings, renderCardFields, type CardFields } from './card-fields'
 import { presetFor } from './presets'
 import { setIcon, App, Modal, Notice, Platform, MarkdownView, Setting } from 'obsidian'
-import { Store, Job, Entry } from './store'
+import { indicateMatch } from './book-search'
+import { Store, Job, Entry, SaveFailure, draftHit, type Receipt } from './store'
 import {
   Service,
   resetSuggestions,
@@ -16,13 +18,13 @@ import {
   endpoint,
   secret,
   sourceRanges,
-  sourceContext,
+  prepareExcerpt,
   preferenceLimit,
   suggestionTimeout,
   explanationStyles,
   explanationStyle,
 } from './ai'
-import { locate, projection } from './core'
+import { filename, locate, projection } from './core'
 import type Lab from './main'
 
 type Draft = Job & {
@@ -35,7 +37,65 @@ type Draft = Job & {
   originCol: number
   lookupKeys?: string[]
   partial?: boolean
+  receipt?: Receipt
+  stage?: 'draft' | 'prepared' | SaveFailure['stage']
   originalPath?: string
+}
+type BasketState = {
+  selection?: Set<Draft>
+  batch?: string
+  progress?: HTMLButtonElement
+}
+function record(x: unknown): x is Record<string, unknown> {
+  return !!x && typeof x === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(x))
+}
+function loadService(raw: unknown): Service {
+  const data = record(raw) ? raw : {}
+  const url = raw == null ? 'https://api.deepseek.com' : typeof data.url === 'string' ? data.url : ''
+  const model = raw == null ? 'deepseek-flash' : typeof data.model === 'string' ? data.model : ''
+  let enabled = false
+  try {
+    if (data.enabled === true && model.trim() && endpoint(url)) enabled = true
+  } catch { /* Retain the address for manual correction. */ }
+  return {
+    enabled, url, model,
+    range: typeof data.range === 'string' && Object.prototype.hasOwnProperty.call(sourceRanges, data.range)
+      ? data.range as Service['range'] : 'paragraph',
+    style: explanationStyle(typeof data.style === 'string' ? data.style : undefined),
+    preference: typeof data.preference === 'string' ? data.preference : undefined,
+  }
+}
+const indexValue = (v: unknown) => Number.isSafeInteger(v) && Number(v) >= 0
+const draftPath = (v: unknown) => typeof v === 'string' && !/[\\\r\n]/.test(v) &&
+  v.split('/').every(part => part && part !== '.' && part !== '..')
+function loadDraft(x: unknown): Draft | undefined {
+  if (!record(x) || typeof x.id !== 'string' || !/^[a-z0-9]+$/.test(x.id) ||
+      typeof x.word !== 'string' || !x.word.trim() || !draftPath(x.path) ||
+      !String(x.path).endsWith('.md') || (x.folder !== '' && !draftPath(x.folder)) ||
+      !indexValue(x.row) || !indexValue(x.col) ||
+      ['line','sentence','stamp','lemma','pos','zh','en','meaning','senseId'].some(k => typeof x[k] !== 'string') ||
+      ['original','phrase','context','status','originalPath'].some(k => k in x && typeof x[k] !== 'string') ||
+      ['partial','update','edited'].some(k => k in x && typeof x[k] !== 'boolean') ||
+      ('originCol' in x && !indexValue(x.originCol)) ||
+      ('extra' in x && (!record(x.extra) || Object.values(x.extra).some(v => typeof v !== 'string'))) ||
+      ('lookupKeys' in x && (!Array.isArray(x.lookupKeys) || x.lookupKeys.some(k => typeof k !== 'string'))) ||
+      ('prior' in x && (!record(x.prior) || typeof x.prior.meaning !== 'string' || typeof x.prior.sentence !== 'string')) ||
+      ('stage' in x && (typeof x.stage !== 'string' ||
+        !['draft','prepared','beforeWrite','targetUnknown','targetVerified','sourceUnknown'].includes(x.stage)))) return
+  const r = x.receipt
+  if ('receipt' in x && (!record(r) || !draftPath(r.target) || ![1,2,3].some(v => v === r.version) ||
+      typeof r.block !== 'string' || typeof r.senseId !== 'string' ||
+      ('entryId' in r && typeof r.entryId !== 'string'))) return
+  const d = { ...x } as Draft
+  if ((d.original && d.original !== d.word && d.originCol === undefined) ||
+      (!d.original && d.originCol !== undefined && d.originCol !== d.col) ||
+      (d.update && !d.prior)) d.partial = true
+  d.original ??= d.word
+  d.originCol ??= d.col
+  d.status ??= '草稿'
+  d.phrase ??= ''
+  d.context ??= d.sentence
+  return d
 }
 const uid = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(10)), (n) =>
@@ -58,12 +118,66 @@ const btn = (el: HTMLElement, t: string, fn: () => void | Promise<void>, cls = '
   }
   return b
 }
+type SelectionSource = {
+  view: MarkdownView
+  file: NonNullable<MarkdownView['file']>
+  path: string
+  mode: string
+  text: string
+}
+
+export function needsReview(error: unknown) {
+  return error instanceof SaveFailure && error.stage !== 'beforeWrite'
+}
+
+function captureLookup(app: App, store: Store) {
+  const { vault, workspace } = app
+  const pending = new Map<string, {
+    file: object
+    directory: object
+    mtime: number
+    size: number
+    task: ReturnType<Store['lookup']>
+  }>()
+  const clear = () => pending.clear()
+  const refs = [vault.on('modify', clear), vault.on('rename', clear),
+    vault.on('delete', clear), vault.on('create', clear)]
+  return {
+    close() {
+      clear()
+      for (const ref of refs) vault.offref(ref)
+    },
+    lookup(lemma: string, folder: string) {
+      // Leave case resolution, conflicts and live editor buffers to Store.
+      const name = filename(lemma, [])
+      const directory = vault.getFolderByPath(folder)
+      const file = name.endsWith('.md') ? vault.getFileByPath(folder + '/' + name) : null
+      if (!directory || !file || file.parent !== directory ||
+          workspace.getLeavesOfType('markdown').some(({view}) =>
+            view instanceof MarkdownView && view.file === file && view.getMode() === 'source')) {
+        pending.delete(lemma)
+        return store.lookup(lemma)
+      }
+      const { mtime, size } = file.stat
+      const prior = pending.get(lemma)
+      if (prior && prior.file === file && prior.directory === directory &&
+          prior.mtime === mtime && prior.size === size) return prior.task
+      const task = store.lookup(lemma).finally(() => {
+        if (pending.get(lemma)?.task === task) pending.delete(lemma)
+      })
+      pending.set(lemma, { file, directory, mtime, size, task })
+      return task
+    },
+  }
+}
+
 export class Flow {
   store: Store
   app: App
   cardFields: CardFields
   service: Service
   drafts: Draft[] = []
+  private legacy = new WeakSet<Draft>()
   running = new Map<string, AbortController>()
   menu?: HTMLElement
   badge?: HTMLElement
@@ -75,16 +189,7 @@ export class Flow {
   constructor(public l: Lab) {
     this.app = l.app
     this.cardFields = (this.app.loadLocalStorage('vl-card-fields') as CardFields | null) || {}
-    this.service = (this.app.loadLocalStorage('vocabulary-service') as Service | null) || {
-      enabled: false,
-      url: '',
-      model: '',
-    }
-    if (!Object.prototype.hasOwnProperty.call(sourceRanges, this.service.range ?? ''))
-      this.service.range = 'paragraph'
-    this.service.style = explanationStyle(this.service.style)
-    this.service.url ||= 'https://api.deepseek.com'
-    this.service.model ||= 'deepseek-flash'
+    this.service = loadService(this.app.loadLocalStorage('vocabulary-service'))
     this.store = new Store(
       this.app,
       (p) => this.inScope(p),
@@ -101,7 +206,28 @@ export class Flow {
     )
     l.register(() => this.store.invalidateNames())
     const drafts: unknown = this.app.loadLocalStorage(key)
-    this.drafts = Array.isArray(drafts) ? (drafts as Draft[]) : []
+    this.drafts = []
+    if (Array.isArray(drafts)) {
+      const ids = new Set<string>(), duplicates = new Set<string>()
+      for (const x of drafts) if (record(x) && typeof x.id === 'string') {
+        if (ids.has(x.id)) duplicates.add(x.id)
+        ids.add(x.id)
+      }
+      this.slots = drafts.map(raw => {
+        const d = loadDraft(raw)
+        if (!d || duplicates.has(d.id)) return { raw }
+        this.drafts.push(d)
+        return { id: d.id }
+      })
+      if (this.drafts.length !== drafts.length) new Notice('异常草稿已原样保留，仅显示可用项。')
+    } else if (drafts != null) {
+      this.blocked = true
+      new Notice('本机草稿格式异常，已保留原值，请先恢复草稿数据。')
+    }
+    for (const draft of this.drafts) {
+      if (draft.receipt || (draft.stage && draft.stage !== 'draft')) draft.partial = true
+      if (!draft.stage && !draft.partial) this.legacy.add(draft)
+    }
     this.bindDrafts()
     for (const d of this.drafts) if (d.status === '分析中') d.status = '已中断，可重试'
     this.l.addCommand({
@@ -160,7 +286,7 @@ export class Flow {
       this.confirmation?.close()
       this.entryEditor?.close()
       this.resultNotice?.hide()
-      this.active?.close()
+      this.closeActive()
     })
     this.l.registerEvent(this.app.workspace.on('layout-change', this.scheduleBadges))
     this.bindLinks()
@@ -178,18 +304,22 @@ export class Flow {
   bindDrafts() {
     let changed = false
     for (const d of this.drafts) {
-      if (d.folder !== '' || !this.l.permitted(d.path)) continue
+      if (d.partial || d.folder !== '' || !this.l.permitted(d.path)) continue
       d.folder = this.l.cfg.folder
       changed = true
     }
-    if (changed) this.app.saveLocalStorage(key, this.drafts)
+    if (changed) this.persist()
   }
   private serviceRevision = 0
   stop() {
+    this.cancelBack?.()
     this.serviceRevision++
     resetSuggestions(this.app)
     if (this.lookupController) this.hide()
-    for (const d of this.drafts) if (this.running.has(d.id)) d.status = '已中断，可重试'
+    for (const d of this.drafts) if (this.running.has(d.id)) {
+      d.status = '已中断，可重试'
+      this.refreshBasket?.(d.id)
+    }
     for (const x of this.running.values()) x.abort()
     this.running.clear()
   }
@@ -197,11 +327,65 @@ export class Flow {
     this.stop()
     this.app.saveLocalStorage('vocabulary-service', this.service)
   }
-  private refreshBasket?: () => void
-  persist() {
-    this.app.saveLocalStorage(key, this.drafts)
-    this.refreshBasket?.()
-    this.badges()
+  private refreshBasket?: (id?: string) => void
+  private blocked = false
+  private slots: Array<{ raw: unknown } | { id: string }> = []
+  private writeDrafts(drafts: Draft[]) {
+    if (this.blocked) throw Error('请先恢复本机草稿数据')
+    const pending = new Map(drafts.map(d => [d.id, d]))
+    const values: unknown[] = []
+    for (const slot of this.slots ?? []) {
+      if ('raw' in slot) values.push(slot.raw)
+      else if (pending.has(slot.id)) {
+        values.push(pending.get(slot.id))
+        pending.delete(slot.id)
+      }
+    }
+    this.app.saveLocalStorage(key, [...values, ...pending.values()])
+  }
+  private storageError?: unknown
+  private unsaved = false
+  private cleanup = new Set<Draft>()
+  private refreshStorage?: () => void
+  private storageWarning(el: HTMLElement) {
+    const warning = el.createDiv()
+    warning.createSpan({ text: '本机未保存，关闭应用可能丢失更改。' })
+    btn(warning, '重试保存', () => {
+      if (!this.unsaved) return
+      this.persist()
+    }, 'vl-retry-storage')
+    const refresh = () => { warning.hidden = !this.unsaved }
+    refresh()
+    this.refreshStorage = refresh
+    return refresh
+  }
+  persist(changed?: Draft) {
+    const membershipChanged = !!this.cleanup?.size
+    const next = membershipChanged ? this.drafts.filter(d => !this.cleanup.has(d)) : this.drafts
+    try {
+      this.writeDrafts(next)
+      this.drafts = next
+      this.cleanup?.clear()
+      this.storageError = undefined
+      this.unsaved = false
+    } catch (error) {
+      this.storageError = error
+      if (!this.unsaved && !this.cleanup?.size) new Notice('本机未保存，关闭应用可能丢失更改，请在词篓重试保存。')
+      this.unsaved = true
+    }
+    this.refreshDrafts(membershipChanged ? undefined : changed)
+    return !this.unsaved
+  }
+  private refreshDrafts(changed?: Draft) {
+    this.refreshStorage?.()
+    try {
+      if (changed) this.refreshBasket?.(changed.id)
+      else {
+        this.refreshBasket?.()
+        this.badges()
+      }
+    }
+    catch { new Notice('界面刷新失败，请重开词篓') }
   }
   private sizeObserver?: ResizeObserver
   private observedHeader?: HTMLElement
@@ -310,43 +494,248 @@ export class Flow {
       owner.defaultView?.dispatchEvent(new Event('focus'))
     return new Modal(this.app)
   }
-  list(sidebar?: Document) {
+  closeActive() {
+    const modal = this.active
+    this.active = undefined
+    modal?.close()
+  }
+  list(sidebar?: Document, top?: number) {
     this.resultNotice?.hide()
     this.l.reset()
     this.hide()
     const m = this.createModal(sidebar)
-    m.setTitle('词篓与草稿')
     this.active = m
     m.modalEl.addClass('vl-basket')
+    if (top !== undefined) m.modalEl.addClass('vl-basket-return')
+    const list = this.renderBasket(m, sidebar)
+    m.open()
+    if (top) list.scrollTop = top
+  }
+  private draftIssue(d: Draft) {
+    if (this.cleanup?.has(d)) return '本机未保存'
+    if (d.partial) return d.stage === 'targetVerified' ? '待补链接' : '待核对'
+    if (this.legacy.has(d)) return '待核对'
+  }
+  private draftInspector(d: Draft, source: boolean, current: () => boolean) {
+    const folder = d.folder
+    const pathOf = () => {
+      if (d.folder !== folder || !this.usable(d)) throw Error('草稿目录或权限已变化')
+      if (source) return d.path
+      if (!folder) throw Error('请先核对词条目录')
+      const path = this.store.targetPath(d.lemma)
+      if (d.receipt && path !== d.receipt.target) throw Error('目标路径已变化')
+      return path
+    }
+    // Bind the action to the displayed file. A later replacement at the same
+    // path must be inspected from a fresh basket rather than an old button.
+    let path: string | undefined
+    let file: ReturnType<App['vault']['getFileByPath']> = null
+    try {
+      path = pathOf()
+      file = this.app.vault.getFileByPath(path)
+    } catch { return }
+    if (!file) return
+    return async () => {
+      if (!current() || !this.drafts.includes(d) || !this.draftIssue(d)) return
+      const next = pathOf()
+      if (!file || !this.app.vault.getFileByPath(next)) throw Error('文件已移动或删除，请重新检查')
+      if (next !== path || file.path !== path || this.app.vault.getFileByPath(next) !== file)
+        throw Error('文件已变化，请重新打开词篓核对')
+      this.closeActive()
+      await this.app.workspace.getLeaf(false).openFile(file, { state: { mode: 'preview' } })
+      if (!source || this.l.current()?.file !== file || !this.usable(d)) return
+      const view = this.l.current()!
+      const body = view.getViewData()
+      if (body.includes('#^ctx-' + d.id + '|')) {
+        const info = await this.store.reviewDraft(d)
+        if (info.target && info.block && this.l.current() === view && view.file === file && this.usable(d))
+          return this.back(info.target, d.path.slice(0, -3), info.block, d.id, d.path)
+      }
+      const hit = draftHit(body, d)
+      if (!hit) return void new Notice('无法唯一定位原词，请在原文中重新选择')
+      const line = projection(hit.line)!
+      const key = line.visible.trim()
+      const valid = () => this.usable(d) && this.app.vault.getFileByPath(next) === file &&
+        this.l.current() === view && view.file === file && view.getViewData() === body
+      const task = this.beginBack()
+      // Wait for the reader to restore its previous scroll position before seeking.
+      const win = view.contentEl.ownerDocument.defaultView ?? window
+      const frame = win.requestAnimationFrame(() => {
+        if (this.cancelBack === task.cancel && valid()) view.setEphemeralState({ line: hit.row })
+      })
+      task.cleanup.push(() => win.cancelAnimationFrame(frame))
+      await this.followPreview(view, valid, root => Array.from(root.querySelectorAll<HTMLElement>('p'))
+        .filter(p => {
+          if (!p.textContent?.includes(key) || p.closest('.internal-embed,.markdown-embed,blockquote,table,li')) return false
+          const section = this.l.sectionInfo(p)
+          return section ? section.lineStart <= hit.row && hit.row <= section.lineEnd :
+            p.textContent.split('\n').some(part => part.trim() === key)
+        }),
+        async () => (await this.app.vault.read(file)).replace(/\r\n/g, '\n') === body.replace(/\r\n/g, '\n'), p => {
+          const text = p.textContent!
+          const at = text.indexOf(key)
+          if (at < 0 || at !== text.lastIndexOf(key)) return
+          return indicateMatch(p, d.word, at + line.map.indexOf(hit.col) - line.visible.indexOf(key))
+        }, task)
+    }
+  }
+  private inspectionButtons(host: HTMLElement, d: Draft, current: () => boolean) {
+    for (const source of [true, false]) {
+      const open = this.draftInspector(d, source, current)
+      if (!open) continue
+      const title = source ? '打开原文' : '核对词条'
+      const b = btn(host, title, open, source ? 'vl-basket-open-source' : 'vl-basket-open-target')
+      b.setAttribute('aria-label', title + ' · ' + d.word)
+    }
+  }
+  private async checkDraft(d: Draft): ReturnType<Store['reviewDraft']> {
+    try {
+      return await this.store.reviewDraft(d)
+    } catch (e) {
+      const reason = message(e)
+      const detail = /[\u4e00-\u9fff]/.test(reason) ? reason : '暂时无法读取原文或词条'
+      return { status: '待核对', detail: detail + '。请重新检查，或单独移出本机草稿。' }
+    }
+  }
+  private resumeDraft(d: Draft, hit: NonNullable<ReturnType<typeof locate>>, restart: boolean) {
+    const { row, col, line, context, stamp } = hit
+    const next = { ...d, row, col, line, context, stamp, originCol: col + d.originCol - d.col,
+      partial: !restart, status: restart ? '草稿' : '核对后点「补齐链接」完成收录。' }
+    if (restart) { next.stage = 'draft'; next.senseId = '' }
+    if (!this.changeBasket(this.drafts.map(item => item === d ? next : item))) return
+    return next
+  }
+  // Commit membership first. A failed local write must never schedule deletion
+  // via cleanup (which is reserved for completed note operations).
+  private changeBasket(next: Draft[], restoring = false) {
+    try {
+      this.writeDrafts(next)
+    } catch (error) {
+      if (restoring) {
+        // The undo notice is gone. Keep the recovered drafts available for retry.
+        this.drafts = next
+        this.storageError = error
+        this.unsaved = true
+        this.refreshDrafts()
+      } else new Notice('本机保存失败，词篓未更改')
+      return false
+    }
+    this.drafts = next
+    this.refreshDrafts()
+    return true
+  }
+  private dropDrafts(m: Modal, chosen: Draft[], state: BasketState) {
+    const selection = state.selection
+    const removed = new Set(chosen)
+    const before = this.drafts
+    const after = before.filter(d => !removed.has(d))
+    const count = after.length
+    state.selection = undefined
+    if (!this.changeBasket(after)) {
+      state.selection = selection
+      return
+    }
+    for (const d of chosen) this.cancelDraft(d)
+    const label = chosen.length === 1 ? chosen[0].word : chosen.length + ' 个单词'
+    this.showFeedback('移出', label, '撤销', () => {
+      if (this.active !== m || !m.modalEl.isConnected || this.drafts !== after ||
+          after.length !== count || chosen.some(d => !this.usable(d))) {
+        new Notice('词篓已变化，无法撤销')
+        return
+      }
+      // New identities keep restored items out of an already running AI queue.
+      const restored = before.map(d => {
+        if (!removed.has(d)) return d
+        const copy = { ...d, status: d.status === '分析中' ? '已中断，可重试' : d.status }
+        if (this.legacy.has(d)) this.legacy.add(copy)
+        return copy
+      })
+      if (this.changeBasket(restored, true)) this.showFeedback('恢复', label)
+    })
+  }
+  private renderBasket(m: Modal, sidebar?: Document, state: BasketState = {}) {
+    const storage = this.storageWarning(m.contentEl)
     const items = this.drafts.filter((d) => this.usable(d))
+    m.setTitle('词篓与草稿 · ' + items.length)
+    const current = () => this.active === m && m.modalEl.isConnected && this.refreshBasket === update
+    const edit = (draft: Draft, rest?: Draft[], top = list.scrollTop) => {
+      if (!this.drafts.includes(draft) || !this.usable(draft)) return this.refreshBasket?.()
+      m.close()
+      this.edit(draft, rest, false, { sidebar, top })
+    }
+    const available = new Set(items.filter(d => !this.draftIssue(d)))
+    const selection = state.selection
+    if (selection) for (const d of selection) if (!available.has(d)) selection.delete(d)
+    const removeItems = (chosen: Draft[]) => {
+      const issue = !selection && chosen.length === 1 && this.draftIssue(chosen[0])
+      const remove = () => {
+        if (!current() || !chosen.length || chosen.some(d =>
+          !this.drafts.includes(d) || !this.usable(d) || this.cleanup.has(d) ||
+          (issue ? this.draftIssue(d) !== issue : !!this.draftIssue(d)))) return
+        this.dropDrafts(m, chosen, state)
+      }
+      if (!issue && !chosen.some(d => d.update) && !(selection &&
+          (chosen.length === available.size || chosen.some(d => d.edited)))) return remove()
+      const confirm = this.createModal(sidebar)
+      confirm.setTitle('移出词篓')
+      confirm.contentEl.createEl('p', {
+        text: issue ? '仅移出「' + chosen[0].word + '」的本机草稿？原文和词条不会改变，未完成的链接也不会自动补齐。'
+          : '移出 ' + chosen.length + ' 条草稿并放弃其中的修改？原文和已收录词条不会改变。',
+      })
+      const actions = confirm.contentEl.createDiv('vl-actions vl-basket-confirm')
+      btn(actions, '取消', () => confirm.close())
+      btn(actions, '确认移出', () => { confirm.close(); remove() }, 'mod-warning')
+      confirm.open()
+    }
+    let all: HTMLButtonElement | undefined
+    let syncSelection = () => {}
+    const marks: (() => void)[] = []
     if (!items.length)
       m.contentEl.createEl('p', {
         text: '词篓还是空的。点选文中的词，再选「放入词篓」。',
       })
     else {
       const bar = m.contentEl.createDiv('vl-basket-actions')
-      if (items.length > 1)
+      if (available.size || selection)
+        btn(bar, selection ? '完成' : '管理', () => {
+          if (!current()) return
+          this.resultNotice?.hide()
+          state.selection = selection ? undefined : new Set()
+          update()
+        }, 'vl-manage')
+      if (selection) {
+        all = btn(bar, '全选', () => {
+          if (selection.size === available.size) selection.clear()
+          else for (const d of available) selection.add(d)
+          syncSelection()
+        }, 'vl-select-all')
+      } else if (available.size > 1)
         btn(
           bar,
-          '连续编辑 · ' + items.length,
+          '连续编辑 · ' + available.size,
           () => {
-            m.close()
-            this.edit(items[0], items.slice(1), false, sidebar)
+            if (!current()) return
+            const [first, ...rest] = available
+            edit(first, rest)
           },
           'mod-cta vl-review',
         )
-      const queue = items.filter(
-        (d) =>
-          !d.partial &&
+      const eligible = (d: Draft) =>
+          !this.cleanup?.has(d) &&
+          !d.partial && !this.legacy.has(d) &&
           !d.update &&
           !d.edited &&
           !this.running.has(d.id) &&
           d.status !== '待确认' &&
           !d.zh &&
           !d.en &&
-          !d.meaning,
-      )
-      if (queue.length) {
+          !d.meaning
+      const queue = items.filter(eligible)
+      state.progress = undefined
+      if (state.batch && !selection) {
+        state.progress = btn(bar, state.batch, () => {}, 'vl-batch')
+        state.progress.disabled = true
+      } else if (queue.length && !selection) {
         const batch = btn(
           bar,
           queue.length === 1 ? 'AI 获取释义' : 'AI 批量释义 · ' + queue.length,
@@ -356,54 +745,129 @@ export class Flow {
               return
             }
             const service = JSON.stringify(this.service)
+            const revision = this.serviceRevision
+            if (!current() || state.batch) return
             batch.disabled = true
-            for (const [i, d] of queue.entries()) {
-              if (
-                this.active !== m ||
-                !m.modalEl.isConnected ||
-                service !== JSON.stringify(this.service) ||
-                !this.usable(d)
-              )
-                return
-              batch.setText('正在获取 ' + (i + 1) + ' / ' + queue.length)
-              await this.run(d, true)
+            state.progress = batch
+            state.batch = '正在获取'
+            try {
+              for (const [i, d] of queue.entries()) {
+                if (this.active !== m || !m.modalEl.isConnected ||
+                    revision !== this.serviceRevision || service !== JSON.stringify(this.service) ||
+                    !this.ready() || !this.usable(d)) break
+                if (!this.drafts.includes(d) || !eligible(d)) continue
+                state.batch = '正在获取 ' + (i + 1) + ' / ' + queue.length
+                state.progress?.setText(state.batch)
+                if (await this.run(d, true) === false) break
+              }
+            } finally {
+              state.batch = undefined
+              state.progress = undefined
+              if (!current() && this.active === m && m.modalEl.isConnected) this.refreshBasket?.()
+              if (current()) {
+                const failed = queue.filter(d => this.drafts.includes(d) && eligible(d))
+                queue.splice(0, queue.length, ...failed)
+                if (failed.length) {
+                  batch.setText('重试 · ' + failed.length)
+                  batch.disabled = false
+                } else batch.remove()
+              }
             }
-            if (!m.modalEl.isConnected) return
-            const failed = queue.filter((d) => d.status !== '待确认')
-            if (failed.length) {
-              queue.splice(0, queue.length, ...failed)
-              batch.setText('重试 · ' + failed.length)
-              batch.disabled = false
-            } else batch.remove()
           },
           'vl-batch',
         )
         batch.title = '按当前原文范围逐词发送，关闭词篓停止后续请求'
       }
     }
+    const list = m.contentEl.createDiv('vl-basket-list')
     const multipleSources = new Set(items.map((d) => d.path)).size > 1
-    const rows = items.map((d) => {
+    const rows = new Map<string, () => void>()
+    for (const d of items) {
+      const item = list.createDiv('vl-basket-item')
+      let primary: HTMLButtonElement | undefined
       const row = btn(
-        m.contentEl,
+        item,
         '',
         () => {
-          m.close()
-          this.edit(d, undefined, false, sidebar)
+          if (!current()) return
+          if (selection) {
+            if (this.draftIssue(d)) return
+            if (!selection.delete(d)) selection.add(d)
+            syncSelection()
+            return
+          }
+          if (this.draftIssue(d)) {
+            if (primary) primary.click()
+            else new Notice(this.cleanup.has(d) ? '请先重试保存本机草稿' : '请查看下方提示或重新检查')
+            return
+          }
+          edit(d)
         },
         'vl-basket-row',
       )
       row.title = d.path + ' · ' + d.sentence
       row.createSpan({ cls: 'vl-basket-word', text: d.word })
-      const state = row.createSpan({ cls: 'vl-basket-state' })
+      const status = row.createSpan({ cls: 'vl-basket-state' })
       const preview = row.createSpan({ cls: 'vl-basket-preview' })
       if (multipleSources)
         row.createSpan({
           cls: 'vl-basket-file',
           text: d.path.split('/').pop(),
         })
-      setIcon(row.createSpan('vl-basket-icon'), 'pencil')
-      return () => {
-        state.setText(d.status)
+      const icon = row.createSpan('vl-basket-icon')
+      if (selection) {
+        row.disabled = !!this.draftIssue(d)
+        if (row.disabled) setIcon(icon, 'lock')
+        else {
+          setIcon(icon, 'circle')
+          marks.push(() => row.setAttribute('aria-pressed', String(selection.has(d))))
+        }
+      } else if (this.cleanup.has(d)) setIcon(icon, 'lock')
+      else {
+        const issue = this.draftIssue(d)
+        setIcon(icon, issue ? 'info' : 'pencil')
+        const drop = btn(item, '', () => removeItems([d]), issue ? 'vl-basket-discard' : 'vl-basket-remove')
+        drop.setAttribute('aria-label', '移出词篓 · ' + d.word + ' · ' + d.path)
+        setIcon(drop, 'x')
+      }
+      let inspect: HTMLElement | undefined
+      rows.set(d.id, () => {
+        const issue = this.draftIssue(d)
+        const label = issue ?? d.status
+        status.setText(label)
+        status.hidden = label === '草稿'
+        if (issue && !inspect) {
+          inspect = item.createDiv('vl-basket-inspect')
+          const live = () => current() && this.drafts.includes(d) && this.usable(d)
+          const detail = inspect.createSpan({ cls: 'vl-review-detail' })
+          if (!selection) this.inspectionButtons(inspect, d, live)
+          if (this.cleanup.has(d)) detail.setText('笔记操作已完成，请在上方重试保存。')
+          else if (selection) detail.setText('此项需单独确认。请点「完成」后处理。')
+          else {
+            detail.setText('正在核对原文和词条…')
+            btn(inspect, '重新检查', () => { if (current()) update() }, 'vl-review-retry')
+            const actions = inspect
+            void this.checkDraft(d).then(info => {
+              if (!live()) return
+              status.setText(info.status)
+              detail.setText(info.detail)
+              row.setAttribute('aria-label', [d.word, info.status, info.detail].join(' · '))
+              if (info.status === '已收录')
+                primary = btn(actions, '清理草稿', () => removeItems([d]))
+              else if (info.hit)
+                primary = btn(actions, info.status === '未完成收录' ? '重新编辑' : '核对并补链', async () => {
+                  if (!live()) return
+                  const fresh = await this.checkDraft(d)
+                  if (!live()) return
+                  if (!fresh.hit || fresh.status !== info.status) return update()
+                  const top = list.scrollTop
+                  const next = this.resumeDraft(d, fresh.hit, fresh.status === '未完成收录')
+                  if (next) edit(next, undefined, top)
+                }, 'vl-review-action')
+            })
+          }
+        }
+        if (inspect) inspect.hidden = !issue
         const selected = d.lookupKeys
         const gloss = selected
           ?.map((k) => (k === 'meaning' ? d.meaning : k === 'zh' ? d.zh : k === 'en' ? d.en : ''))
@@ -417,23 +881,49 @@ export class Flow {
         )
         row.setAttribute(
           'aria-label',
-          ['编辑', d.word, d.status, preview.textContent, d.path].join(' · '),
+          [selection ? '选择' : '编辑', d.word, label, preview.textContent, d.path].join(' · '),
         )
+      })
+    }
+    if (selection) {
+      const footer = m.contentEl.createDiv('vl-basket-footer')
+      const drop = btn(footer, '', () => removeItems([...selection]), 'vl-drop-selected')
+      syncSelection = () => {
+        all?.setText(selection.size === available.size ? '取消全选' : '全选')
+        drop.disabled = !selection.size
+        drop.setText('移出词篓 · ' + selection.size)
+        marks.forEach(refresh => refresh())
       }
-    })
-    const update = () => rows.forEach((render) => render())
-    update()
+      syncSelection()
+    }
+    const update = (id?: string) => {
+      if (this.refreshBasket !== update) return
+      if (id !== undefined) rows.get(id)?.()
+      else {
+        const top = list.scrollTop
+        m.contentEl.empty()
+        this.renderBasket(m, sidebar, state).scrollTop = top
+      }
+    }
+    rows.forEach(render => render())
     this.refreshBasket = update
     m.onClose = () => {
-      if (this.refreshBasket === update) this.refreshBasket = undefined
+      if (this.refreshStorage === storage) this.refreshStorage = undefined
+      if (this.refreshBasket === update) {
+        this.refreshBasket = undefined
+        this.resultNotice?.hide()
+      }
     }
-    m.open()
+    return list
   }
-  remove(d: Draft) {
+  private cancelDraft(d: Draft) {
     this.running.get(d.id)?.abort()
     this.running.delete(d.id)
-    this.drafts = this.drafts.filter((x) => x !== d)
-    this.persist()
+  }
+  remove(d: Draft) {
+    this.cancelDraft(d)
+    this.cleanup.add(d)
+    return this.persist()
   }
   private existing(path: string, h: Pick<Draft, 'line' | 'row' | 'col' | 'word'>) {
     const current = projection(h.line)
@@ -454,16 +944,78 @@ export class Flow {
   async start(
     path: string,
     h: NonNullable<ReturnType<typeof locate>>,
-    mode: 'lookup' | 'edit' | 'basket' | 'auto' = 'auto',
+    mode: 'local' | 'lookup' | 'edit' | 'basket' | 'auto' = 'auto',
     rect?: DOMRect,
     paragraph?: Element | null,
-    freshText?: string,
+    origin?: SelectionSource,
   ) {
     if (!this.l.enabled || !this.l.selectable(path)) return
+    if (mode === 'local') {
+      const { folder } = this.l.cfg
+      if (!folder || !this.inScope(path)) {
+        new Notice('请先设置词条目录并授权当前来源')
+        return
+      }
+      const version = this.l.version
+      const current = () => version === this.l.version && this.inScope(path) && folder === this.l.cfg.folder
+      const entries: Entry[] = []
+      try {
+        for (const key of new Set([h.word.toLowerCase(), root(h.word)])) {
+          const entry = await this.store.lookup(key)
+          if (!current()) return
+          if (entry && !entries.some(e => e.path === entry.path)) entries.push(entry)
+        }
+      } catch (error) {
+        if (current()) new Notice('本地读取失败：' + message(error))
+        return
+      }
+      if (!entries.length) {
+        new Notice('本地未收录该词')
+        return
+      }
+      this.localResults(entries, (entry, senseId) => {
+        if (!current()) return
+        if (this.existing(path, h)) {
+          new Notice('此处已有草稿，请在词篓中继续')
+          return
+        }
+        this.beginDraft(path, h, 'edit', rect, paragraph, origin, { lemma: entry.lemma, senseId })
+      }, h.word)
+      return
+    }
+    return this.beginDraft(path, h, mode, rect, paragraph, origin)
+  }
+  private localResults(entries: Entry[], choose: (entry: Entry, id: string) => void, word: string) {
+    const m = this.createModal()
+    this.active = m
+    m.setTitle('离线查看 · ' + word)
+    for (const entry of entries) {
+      const groups = groupContexts(entry)
+      const basis = entry.lemma.toLowerCase() === word.toLowerCase() ? '原词' : '还原词形'
+      m.contentEl.createEl('h3', { text: basis + ' · ' + entry.lemma })
+      for (const sense of entry.senses) {
+        const section = m.contentEl.createDiv('vl-local-sense')
+        section.createEl('p', { text: [sense.pos, sense.zh, sense.en].filter(Boolean).join(' · ') })
+        for (const c of groups.get(sense.id) || [])
+          section.createEl('blockquote', { text: c.sentence })
+        section.createEl('button', { text: '按此义收录' }).onclick = () => {
+          m.close()
+          choose(entry, sense.id)
+        }
+      }
+    }
+    m.contentEl.createEl('button', { text: '取消', cls: 'vl-local-cancel' }).onclick = () => m.close()
+    m.open()
+  }
+  private beginDraft(
+    path: string, h: NonNullable<ReturnType<typeof locate>>,
+    mode: 'lookup' | 'edit' | 'basket' | 'auto', rect?: DOMRect,
+    paragraph?: Element | null, origin?: SelectionSource, selected?: Pick<Draft, 'lemma' | 'senseId'>,
+  ) {
     const old = this.existing(path, h)
     if (old && mode !== 'lookup') {
       if (mode === 'basket') new Notice('已在词篓中', 1200)
-      else this.edit(old)
+      else this.edit(old, undefined, false, undefined, origin)
       return
     }
     const tail = h.line.slice(h.col + h.word.length)
@@ -485,13 +1037,15 @@ export class Flow {
       status: '草稿',
       edited: false,
     }
-    if (mode === 'lookup') return this.quick(d, rect, paragraph, freshText)
-    this.collect(d, mode)
+    if (mode === 'lookup') return this.quick(d, rect, paragraph, origin)
+    if (selected) Object.assign(d, selected)
+    this.collect(d, mode, origin)
   }
-  private collect(d: Draft, mode: 'auto' | 'edit' | 'basket') {
+  private collect(d: Draft, mode: 'auto' | 'edit' | 'basket', origin?: SelectionSource) {
     if (!this.usable(d)) return
+    d.stage = 'draft'
     this.drafts.push(d)
-    this.persist()
+    if (this.persist() === false) return
     if (mode === 'basket') {
       const badge = this.badge
       if (!badge?.isShown()) new Notice('已放入词篓 · ' + d.word, 1200)
@@ -506,10 +1060,22 @@ export class Flow {
     } else if (mode === 'auto' && this.service.enabled) {
       void this.run(d)
       new Notice('已开始分析 · 可继续阅读', 1300)
-    } else this.edit(d, undefined, mode === 'edit' && this.service.enabled && d.status === '草稿')
+    } else
+      this.edit(
+        d,
+        undefined,
+        mode === 'edit' && !d.senseId && this.service.enabled && d.status === '草稿',
+        undefined,
+        origin,
+      )
   }
   private lookupController?: AbortController
-  private async quick(d: Draft, rect?: DOMRect, paragraph?: Element | null, freshText?: string) {
+  private async quick(
+    d: Draft,
+    rect?: DOMRect,
+    paragraph?: Element | null,
+    origin?: SelectionSource,
+  ) {
     this.hide()
     this.resultNotice?.hide()
     const view = this.l.current()
@@ -542,7 +1108,7 @@ export class Flow {
       const fill =
         d.lookupKeys &&
         !old.edited &&
-        !old.partial &&
+        !old.partial && !this.legacy.has(old) &&
         !old.update &&
         !this.running.has(old.id) &&
         old.status === '草稿' &&
@@ -554,7 +1120,7 @@ export class Flow {
         !Object.values(old.extra || {}).some(Boolean)
       if (fill) {
         Object.assign(old, d, { id: old.id })
-        this.persist()
+        if (this.persist(old) === false) return
       }
       if (mode === 'edit') this.edit(old)
       else new Notice(fill ? '已补充词篓释义' : '已在词篓中', 1200)
@@ -585,7 +1151,7 @@ export class Flow {
       position()
     }
     try {
-      const result = await this.suggestCapture(d, ac.signal, undefined, keys, freshText)
+      const result = await this.suggestCapture(d, ac.signal, undefined, keys, origin)
       if (this.menu !== card || ac.signal.aborted || !this.usable(d)) return
       Object.assign(d, result, { status: '待确认', lookupKeys: keys })
       status.remove()
@@ -600,6 +1166,7 @@ export class Flow {
       )
       retry()
     } finally {
+      origin = undefined
       window.clearTimeout(timer)
     }
   }
@@ -608,41 +1175,72 @@ export class Flow {
     signal: AbortSignal,
     alive = () => this.usable(d) && !signal.aborted,
     quick?: string[],
-    freshText?: string,
+    selection?: SelectionSource | string,
   ) {
     const revision = this.serviceRevision
-    const current = () => revision === this.serviceRevision && alive()
+    const service = { ...this.service }
+    const path = d.path
+    const source = this.app.vault.getFileByPath(path)
+    if (!source || !this.usable(d)) throw Error('原文来源已失效，请重新选词')
     if (!d.lemma.trim()) throw Error('请先填写原形')
-    const approved: unknown = this.app.loadLocalStorage('vl-approved-url')
-    if (approved !== endpoint(this.service.url)) throw Error('地址变化，请重新保存密钥')
-    const source = this.app.vault.getFileByPath(d.path)
-    if (!source || !this.usable(d)) throw Error('来源已失效')
-    const view = this.app.workspace
-      .getLeavesOfType('markdown')
-      .map((x) => x.view)
-      .find(
-        (v): v is MarkdownView =>
-          v instanceof MarkdownView && v.file === source && v.getMode() === 'source',
+    // A bare preview snapshot carries no editor authority. Retries and restored
+    // drafts must agree with disk, even if all open buffers agree with each other.
+    const origin = typeof selection === 'string' ? undefined : selection
+    const fromEditor = origin?.mode === 'source'
+    const changed = () => Error('原文有变化，请先保存并重新选词')
+    if (origin && (origin.file !== source || origin.path !== path)) throw changed()
+    if (signal.aborted || !alive()) throw Error('请求已中断')
+    if (this.app.loadLocalStorage('vl-approved-url') !== endpoint(service.url))
+      throw Error('地址变化，请重新保存密钥')
+    const text =
+      typeof selection === 'string'
+        ? selection
+        : (origin?.text ?? (await this.app.vault.read(source)))
+    const normalized = text.replace(/\r\n/g, '\n')
+    const matches = (value: string) => value.replace(/\r\n/g, '\n') === normalized
+    const verify = (disk?: string) => {
+      if (signal.aborted || revision !== this.serviceRevision || !alive()) throw Error('请求已中断')
+      if (
+        endpoint(this.service.url) !== endpoint(service.url) ||
+        this.app.loadLocalStorage('vl-approved-url') !== endpoint(service.url)
       )
-    // Only the initial preview lookup arrives synchronously from show() with a verified read.
-    // An open editor wins. Retries and draft requests always resolve the source anew.
-    const text = view ? view.editor.getValue() : (freshText ?? (await this.app.vault.read(source)))
+        throw Error('地址变化，请重新保存密钥')
+      if (
+        !this.usable(d) ||
+        d.path !== path ||
+        source.path !== path ||
+        this.app.vault.getFileByPath(path) !== source ||
+        (disk !== undefined && !matches(disk))
+      )
+        throw changed()
+      let found = !origin
+      for (const { view } of this.app.workspace.getLeavesOfType('markdown')) {
+        if (!(view instanceof MarkdownView) || view.file?.path !== path) continue
+        if (view === origin?.view) found = true
+        if (view.getMode() !== 'source') continue
+        if (view.file !== source || !matches(view.editor.getValue())) throw changed()
+      }
+      if (
+        origin &&
+        (!found ||
+          origin.file !== source ||
+          origin.path !== path ||
+          origin.view.file !== source ||
+          origin.view.getMode() !== origin.mode)
+      )
+        throw changed()
+    }
+    verify()
     const line = text.split(/\r?\n/)[d.row]
     const before = projection(d.line),
       after = line && projection(line)
     const index = before?.map.indexOf(d.col) ?? -1
     const col = before && after && before.visible === after.visible ? after.map[index] : undefined
     const hit = col != null && col >= 0 ? locate(text, d.row, col, d.word) : undefined
-    if (!current() || source.path !== d.path || !hit || hit.context !== d.context)
-      throw Error('原文有变化，请重新选词')
-    const service = { ...this.service }
-    const context = sourceContext(service, text, hit)
-    const targetSentence =
-      service.range === 'paragraph' || service.range === 'article' ? hit.sentence : ''
+    if (!hit || hit.context !== d.context) throw Error('原文有变化，请重新选词')
+    const { context, targetSentence } = prepareExcerpt(service, text, hit)
     let entry = quick || !d.folder ? undefined : await this.store.lookup(d.lemma)
-    if (!current()) throw Error('请求已中断')
-    if (this.app.loadLocalStorage('vl-approved-url') !== endpoint(service.url))
-      throw Error('地址变化，请重新保存密钥')
+    verify(fromEditor ? undefined : await this.app.vault.read(source))
     let a = await suggest(
       this.app,
       service,
@@ -655,14 +1253,11 @@ export class Flow {
       targetSentence,
       quick,
     )
-    if (!current()) throw Error('请求已中断')
+    verify(fromEditor ? undefined : await this.app.vault.read(source))
     if (!quick && d.folder && a.lemma.toLowerCase() !== d.lemma.toLowerCase() && !entry) {
       entry = await this.store.lookup(a.lemma)
-      if (
-        entry &&
-        current() &&
-        this.app.loadLocalStorage('vl-approved-url') === endpoint(service.url)
-      )
+      verify(fromEditor ? undefined : await this.app.vault.read(source))
+      if (entry)
         a = await suggest(
           this.app,
           service,
@@ -674,8 +1269,8 @@ export class Flow {
           this.l.cfg.fields || [],
           targetSentence,
         )
+      if (entry) verify(fromEditor ? undefined : await this.app.vault.read(source))
     }
-    if (!current()) throw Error('请求已中断')
     if (!quick && !a.phrase) a.phrase = d.phrase
     if (a.phrase && a.phrase !== d.word && a.lemma.includes(' ') && !d.word.includes(' '))
       a.lemma = root(d.word)
@@ -683,14 +1278,22 @@ export class Flow {
     return a
   }
   async run(d: Draft, manual = false) {
-    if (!this.usable(d) || this.running.has(d.id) || d.update) return
+    if (this.cleanup?.has(d) || !this.usable(d) || this.running.has(d.id) || d.update || d.partial) return
     const ac = new AbortController()
     this.running.set(d.id, ac)
     const alive = () => this.usable(d) && this.running.get(d.id) === ac && !ac.signal.aborted
-    const timer = window.setTimeout(() => ac.abort(), suggestionTimeout(this.service))
-    d.status = '分析中'
-    this.persist()
+    let timer: number | undefined
+    let started = false
+    let saved = true
     try {
+      timer = window.setTimeout(() => ac.abort(), suggestionTimeout(this.service))
+      d.status = '分析中'
+      if (this.persist(d) === false) {
+        d.status = '未开始，可重试'
+        this.refreshBasket?.(d.id)
+        return false
+      }
+      started = true
       const a = await this.suggestCapture(d, ac.signal, alive)
       if (!alive()) return
       if (!manual && d.edited) {
@@ -726,15 +1329,18 @@ export class Flow {
       if (this.running.get(d.id) === ac) {
         this.running.delete(d.id)
         if (d.status === '分析中') d.status = '已中断'
-        this.persist()
+        if (started) saved = this.persist(d) !== false
       }
     }
+    return saved
   }
   private showResult(lemma: string, undo?: () => void) {
+    this.showFeedback(undo ? '保存' : '撤回', lemma, '撤回', undo)
+  }
+  private showFeedback(action: string, lemma: string, label?: string, undo?: () => void) {
     this.resultNotice?.hide()
     const fragment = createFragment()
     const row = fragment.createDiv('vl-saved')
-    const action = undo ? '保存' : '撤回'
     row.createSpan({
       text: '已' + action + ' · ' + lemma,
       attr: { title: lemma },
@@ -743,6 +1349,28 @@ export class Flow {
     notice.messageEl.addClass('vl-saved-message')
     notice.containerEl.addClass('vl-saved-notice')
     const events = new AbortController()
+    const basket = this.refreshBasket && this.active
+    if (basket?.containerEl) {
+      const { modalEl, containerEl } = basket
+      const banner = notice.containerEl
+      banner.addClass('vl-basket-feedback')
+      containerEl.appendChild(banner)
+      const align = () => {
+        const box = modalEl.getBoundingClientRect()
+        const host = containerEl.getBoundingClientRect()
+        const above = box.top - host.top - banner.offsetHeight - 10
+        banner.setCssStyles({
+          top: (above >= 0 ? above : box.bottom - host.top + 10) + 'px',
+          left: (box.left + box.width / 2 - host.left) + 'px',
+        })
+      }
+      const observer = new ResizeObserver(align)
+      observer.observe(modalEl)
+      observer.observe(containerEl)
+      observer.observe(banner)
+      events.signal.addEventListener('abort', () => observer.disconnect())
+      align()
+    }
     const hide = () => {
       if (events.signal.aborted) return
       events.abort()
@@ -752,8 +1380,9 @@ export class Flow {
     }
     const timer = window.setTimeout(hide, 2200)
     this.resultNotice = { hide }
-    if (undo)
-      btn(row, '撤回', () => {
+    if (undo && label)
+      btn(row, label, () => {
+        if (events.signal.aborted) return
         hide()
         if (this.l.enabled) undo()
       })
@@ -788,17 +1417,59 @@ export class Flow {
       if (!(e.target as Element).closest('button')) hide()
     })
   }
-  edit(d: Draft, remaining?: Draft[], auto = false, sidebar?: Document) {
+  private async submitDraft(d: Draft) {
+    if (this.cleanup?.has(d)) throw Error('笔记操作已完成，请在词篓重试保存')
+    const snapshot = { ...d, lemma: d.lemma.trim() }
+    const resume = !!d.partial
+    try {
+      const entry = await this.store.save(snapshot, resume, {
+        receipt: d.receipt,
+        pending: this.drafts.filter(a => a.partial && a.id !== d.id &&
+          a.path === d.path && a.folder === d.folder),
+        prepare: receipt => {
+          if (!this.usable(d) || !this.drafts.includes(d)) throw Error('草稿已变化，请重新核对')
+          const prepared = { ...d, receipt, partial: true, stage: 'prepared' as const }
+          this.writeDrafts(this.drafts.map(item => item === d ? prepared : item))
+          Object.assign(d, prepared)
+        },
+      })
+      if (!this.remove(d)) {
+        d.status = '笔记已保存，词篓待同步'
+        throw this.storageError
+      }
+      return entry
+    } catch (error) {
+      if (needsReview(error) && error instanceof SaveFailure) {
+        d.partial = true
+        d.stage = error.stage
+      } else if (!resume && error instanceof SaveFailure && error.stage === 'beforeWrite' && d.receipt) {
+        delete d.receipt
+        d.partial = false
+        d.stage = 'draft'
+      }
+      throw error
+    }
+  }
+  edit(d: Draft, remaining?: Draft[], auto = false, basket?: { sidebar?: Document; top: number }, origin?: SelectionSource) {
     if (!this.usable(d)) return
+    if (this.cleanup?.has(d)) {
+      new Notice('笔记操作已结束，请在词篓重试保存')
+      return
+    }
+    if (this.legacy.has(d) && !d.partial) {
+      d.partial = true
+      d.status = '旧草稿未记录保存阶段，请核对词条与原文。补齐只会使用已有语境。'
+    }
     if (this.running.has(d.id)) {
       this.running.get(d.id)?.abort()
       this.running.delete(d.id)
       d.status = '已转为手动填写'
     }
     this.resultNotice?.hide()
-    const m = this.createModal(sidebar),
+    const m = this.createModal(basket?.sidebar),
       el = m.contentEl
     this.active = m
+    const storage = this.storageWarning(el)
     el.addClass('vl-form')
     m.modalEl.addClass('vl-dialog', 'vl-entry-editor', 'vl-capture')
     if (Platform.isAndroidApp) m.modalEl.addClass('vl-android-sheet')
@@ -840,7 +1511,8 @@ export class Flow {
       ai,
       compactLabel: d.update ? '编辑语境' : '收录词汇',
       busy: () => busy,
-      fetchSuggestion: (signal) => this.suggestCapture({ ...d, lemma: d.lemma.trim() }, signal),
+      fetchSuggestion: (signal) =>
+        this.suggestCapture({ ...d, lemma: d.lemma.trim() }, signal, undefined, undefined, origin),
       example: () => ({ sentence: d.sentence, count: 0 }),
       onResult: (result) => {
         if (result.phrase && !d.phrase) {
@@ -851,6 +1523,21 @@ export class Flow {
         if (recommended) void refresh()
       },
     })
+    const searches = captureLookup(this.app, this.store)
+    const back = () => {
+      if (!basket || !this.l.enabled || this.active !== m) return
+      m.containerEl.addClass('vl-editor-leaving')
+      this.list(basket.sidebar, basket.top)
+    }
+    const closeForm = m.onClose.bind(m)
+    m.onClose = () => {
+      searches.close()
+      if (this.refreshStorage === storage) this.refreshStorage = undefined
+      origin = undefined
+      closeForm()
+      // Let a synchronous transition to the next editor take ownership first.
+      if (basket && !busy) queueMicrotask(back)
+    }
     panel.createDiv('vl-editor-source').createEl('small', {
       text: [d.update ? '编辑语境' : '收录', d.path.split('/').pop()?.replace(/\.md$/, ''), d.stamp]
         .filter(Boolean)
@@ -878,7 +1565,7 @@ export class Flow {
         put(input.value)
         d.edited = true
         status.empty()
-        this.persist()
+        this.persist(d)
       }
       return input
     }
@@ -954,6 +1641,7 @@ export class Flow {
       input.dataset.extra = key
     }
     const refresh = async () => {
+      if (d.partial) return
       const id = ++seq
       top.toggleClass('vl-long-lemma', d.lemma.length > 24)
       host.empty()
@@ -963,8 +1651,9 @@ export class Flow {
       pos.value = d.pos
       if (!d.folder || !d.lemma.trim()) return
       try {
-        const e = await this.store.lookup(d.lemma.trim())
-        if (id !== seq || !this.usable(d) || busy || this.active !== m || !m.modalEl.isConnected)
+        if (!this.usable(d)) return
+        const e = await searches.lookup(d.lemma.trim(), d.folder)
+        if (id !== seq || d.partial || !this.usable(d) || busy || this.active !== m || !m.modalEl.isConnected)
           return
         if (!e) {
           d.senseId = ''
@@ -987,6 +1676,7 @@ export class Flow {
         select.value = d.senseId || ''
         const info = host.createDiv('vl-sense-info')
         const choose = () => {
+          if (d.partial) return
           const s = e.senses.find((x) => x.id === select.value)
           d.senseId = s?.id || ''
           hint.setText(s ? '仅追加例句' : e.senses.length + ' 个已有义项')
@@ -1013,7 +1703,7 @@ export class Flow {
                   )
                   .join(' / '),
           )
-          this.persist()
+          this.persist(d)
         }
         select.onchange = () => {
           ui.changed()
@@ -1068,32 +1758,34 @@ export class Flow {
           ui.title(d.word)
           paint()
           status.setText('已改变选区，请核对原形和释义')
-          this.persist()
+          this.persist(d)
           void refresh()
         },
       )
     }
     renderPhrase()
     const next = () => {
-      if (!remaining?.length || !this.l.enabled) return
+      if (!remaining?.length || !this.l.enabled || this.active !== m) return
       const [head, ...tail] = remaining
-      if (!this.usable(head) || !this.drafts.includes(head)) return false
-      this.edit(head, tail, false, sidebar)
+      if (!this.usable(head) || !this.drafts.includes(head) || this.draftIssue(head)) return false
+      this.edit(head, tail, false, basket)
       return true
     }
-    btn(actions, remaining ? '结束' : '取消', () => {
+    if (!basket || remaining?.length) btn(actions, remaining ? '结束' : '取消', () => {
       if (!busy) {
-        if (!remaining && !d.partial) this.remove(d)
-        else this.persist()
+        if (!remaining && !d.partial) {
+          if (!this.remove(d)) { this.cleanup.delete(d); return }
+        } else if (!this.persist(d)) return
         m.close()
+        back()
       }
     })
     btn(actions, remaining?.length ? '留待下次' : '留草稿', () => {
       if (!busy) {
-        d.status = '草稿'
-        this.persist()
+        if (!d.partial) d.status = '草稿'
+        if (!this.persist(d)) return
         m.close()
-        next()
+        if (!next()) back()
       }
     })
     const save = btn(
@@ -1124,22 +1816,26 @@ export class Flow {
         save.setText('保存中…')
         try {
           if (!this.usable(d)) throw Error('目标目录已变，请重新确认')
-          const snapshot = { ...d, lemma: d.lemma.trim() }
-          const entry = await this.store.save(snapshot)
-          this.remove(d)
+          const entry = await this.submitDraft(d)
+          const advance = m.modalEl.isConnected
           m.close()
-          if (next() || !this.l.enabled) return
+          if (!this.l.enabled || this.active !== m || (advance && next())) return
+          back()
           if (d.update) new Notice('已更新 · ' + d.lemma, 1400)
           else this.showResult(d.lemma, () => this.confirmWithdraw(entry, d.id))
         } catch (e) {
-          d.status = message(e)
-          if (d.status.startsWith('词条已保存')) {
-            d.partial = true
-            lockPartial()
+          if (this.cleanup.has(d)) {
+            m.close()
+            new Notice(d.status)
+            if (this.l.enabled && this.active === m) this.list(basket?.sidebar, basket?.top)
+            return
           }
+          d.status = message(e)
+          if (d.partial) lockPartial()
           status.setText(d.status)
           new Notice(d.status)
-          this.persist()
+          this.persist(d)
+          if (!m.modalEl.isConnected) back()
         } finally {
           busy = false
           setBusy(false)
@@ -1149,7 +1845,10 @@ export class Flow {
       },
       'mod-cta vl-save',
     )
-    function lockPartial() {
+    const review = scroll.createDiv('vl-binding-review')
+    const lockPartial = () => {
+      if (!review.childElementCount)
+        this.inspectionButtons(review, d, () => !busy && this.active === m && m.modalEl.isConnected)
       ai.hidden = true
       el.querySelectorAll<HTMLInputElement>('input,textarea,select').forEach(
         (x) => (x.disabled = true),
@@ -1163,8 +1862,13 @@ export class Flow {
       return false
     })
     m.open()
+    // The mobile header starts a native exit animation before onClose fires.
+    if (basket && Platform.isMobile)
+      m.modalEl.querySelector('.modal-header-button')?.addEventListener('click', () => {
+        if (!busy) requestAnimationFrame(back)
+      })
     void refresh()
-    if (auto) ai.click()
+    if (auto && !d.partial) ai.click()
   }
   private generation = 0
   private anchor?: HTMLElement
@@ -1336,63 +2040,136 @@ export class Flow {
       if (e.key === 'Escape') this.hide()
     })
   }
+  private cancelBack?: () => void
   async back(source: string, path: string, block: string, ctx?: string, host = source) {
+    const { vault, workspace } = this.app
+    const folder = this.l.cfg.folder
+    const { cancel, cleanup } = this.beginBack()
+    const active = () => this.cancelBack === cancel && folder === this.l.cfg.folder &&
+      source.startsWith(folder + '/VOC-') && this.inScope(path + '.md')
     try {
-      const entry = await this.store.read(source),
-        file = this.app.vault.getFileByPath(path + '.md')
-      if (!entry || !file || !this.inScope(file.path)) throw Error('原文不可用')
-      const text = await this.app.vault.read(file)
-      if (
-        !this.inScope(file.path) ||
-        file.path !== path + '.md' ||
-        this.l.current()?.file?.path !== host
-      )
-        return
-      const list = entry.contexts.filter((c) => c.path === file.path && c.block === block)
+      const entry = await this.store.read(source)
+      if (!active()) return cancel()
+      const file = vault.getFileByPath(path + '.md')
+      if (!entry || !file) throw Error('原文不可用')
+      const valid = () => active() && file.path === path + '.md' && vault.getFileByPath(file.path) === file
+      const text = await vault.read(file)
+      if (!valid() || this.l.current()?.file?.path !== host) return cancel()
+      const list = entry.contexts.filter(c => c.path === file.path && c.block === block)
       if (!list.length || !text.includes('^' + block)) throw Error('原文位置已失效')
-      const go = async (id: string) => {
-        if (!this.inScope(file.path) || file.path !== path + '.md') return
-        const token = '[[' + source.slice(0, -3) + '#^ctx-' + id + '|'
-        await this.app.workspace.openLinkText(path + '#^' + block, source, false)
-        window.setTimeout(() => {
-          const v = this.l.current()
-          if (!v || v.file !== file || !this.inScope(file.path)) return
-          if (text.split(token).length !== 2) {
-            new Notice('仅定位到原段落')
-            return
-          }
-          if (v.getMode() === 'source') {
-            const ed = v.editor,
-              t = ed.getValue(),
-              at = t.indexOf(token)
-            if (at < 0 || at !== t.lastIndexOf(token)) return
-            const end = t.indexOf(']]', at)
-            if (end < 0) return
-            const from = ed.offsetToPos(at + token.length),
-              to = ed.offsetToPos(end)
-            ed.setSelection(from, to)
-            ed.scrollIntoView({ from, to }, true)
-          } else {
-            const a = Array.from(v.contentEl.querySelectorAll<HTMLElement>('a[data-href]')).find(
-              (a) => a.dataset.href?.endsWith('#^ctx-' + id),
-            )
-            if (a) {
-              a.scrollIntoView({ block: 'center' })
-              a.addClass('vl-flash')
-              window.setTimeout(() => a.removeClass('vl-flash'), 2400)
-            }
-          }
-        }, 350)
+      const choices = ctx ? list.filter(c => c.id === ctx) : list
+      const chosen = choices.length === 1 ? choices[0] : undefined
+      await workspace.openLinkText(path + '#^' + block, chosen ? source : host, false)
+      const view = this.l.current()
+      if (!valid() || !view || view.file !== file) return cancel()
+      const paragraph = () => {
+        if (valid() && this.l.current() === view && view.file === file) new Notice('仅定位到原段落')
+        cancel()
       }
-      const chosen = ctx ? list.find((c) => c.id === ctx) : list.length === 1 ? list[0] : undefined
-      if (chosen) await go(chosen.id)
-      else {
-        await this.app.workspace.openLinkText(path + '#^' + block, host, false)
-        new Notice('仅定位到原段落')
+      if (!chosen) return paragraph()
+      const href = source.slice(0, -3) + '#^ctx-' + chosen.id
+      const token = '[[' + href + '|'
+      const alias = (body: string) => {
+        const at = body.indexOf(token)
+        if (at < 0 || at !== body.lastIndexOf(token)) return
+        const start = at + token.length, end = body.indexOf(']]', start)
+        if (end <= start || /[\r\n\[\]]/.test(body.slice(start, end))) return
+        const tail = body.slice(end + 2).split(/\r?\n[ \t]*\r?\n/, 1)[0]
+        if (!tail.trimEnd().endsWith('^' + block)) return
+        return { start, end }
       }
+      if (view.getMode() === 'source') {
+        const ed = view.editor, range = alias(ed.getValue())
+        if (!range) return paragraph()
+        const from = ed.offsetToPos(range.start), to = ed.offsetToPos(range.end)
+        ed.setSelection(from, to)
+        ed.scrollIntoView({ from, to }, true)
+        return cancel()
+      }
+
+      const links = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>('a[data-href]'))
+        .filter(a => a.dataset.href === href)
+      await this.followPreview(view, valid, links, async () => {
+        const latest = await vault.read(file)
+        return !!alias(latest) && !!alias(view.getViewData())
+      }, a => {
+        a.addClass('vl-flash')
+        return () => a.removeClass('vl-flash')
+      }, { cancel, cleanup })
     } catch (e) {
-      new Notice(message(e))
+      if (this.cancelBack === cancel) new Notice(message(e))
+      cancel()
     }
+  }
+  private beginBack() {
+    this.cancelBack?.()
+    const cleanup: (() => void)[] = []
+    const cancel = () => {
+      if (this.cancelBack !== cancel) return
+      this.cancelBack = undefined
+      for (const release of cleanup.splice(0)) release()
+    }
+    this.cancelBack = cancel
+    return { cancel, cleanup }
+  }
+  private async followPreview(view: MarkdownView, valid: () => boolean,
+    links: (root: HTMLElement) => HTMLElement[], verify: () => boolean | Promise<boolean>,
+    mark: (item: HTMLElement) => (() => void) | undefined, { cancel, cleanup } = this.beginBack()) {
+    const workspace = this.app.workspace
+    const file = view.file
+    const paragraph = () => {
+      if (current()) new Notice('仅定位到原段落')
+      cancel()
+    }
+    const root = view.contentEl.querySelector<HTMLElement>('.markdown-reading-view') ?? view.contentEl
+    const win = root.ownerDocument.defaultView ?? window
+    const current = () => this.cancelBack === cancel && valid() && this.l.current() === view && view.file === file &&
+      view.getMode() === 'preview' && root.isConnected
+    const check = () => { if (!current()) cancel() }
+    const refs = [workspace.on('file-open', check), workspace.on('active-leaf-change', check)]
+    cleanup.push(() => refs.forEach(ref => workspace.offref(ref)))
+    const key = (e: KeyboardEvent) => {
+      if (['ArrowDown','ArrowUp','PageDown','PageUp','Home','End',' '].includes(e.key)) cancel()
+    }
+    root.addEventListener('keydown', key, true)
+    cleanup.push(() => root.removeEventListener('keydown', key, true))
+    for (const name of ['wheel','touchmove','pointerdown']) {
+      root.addEventListener(name, cancel, true)
+      cleanup.push(() => root.removeEventListener(name, cancel, true))
+    }
+    let checking = false
+    const inspect = async () => {
+      if (!current()) return cancel()
+      if (checking) return
+      const hits = links(root)
+      if (!hits.length) return
+      if (hits.length !== 1) return paragraph()
+      checking = true
+      try {
+        const matched = await verify()
+        if (!current()) return cancel()
+        if (!matched) return paragraph()
+        const mounted = links(root)
+        if (!mounted.length) return
+        if (mounted.length !== 1) return paragraph()
+        const a = mounted[0]
+        for (const release of cleanup.splice(0)) release()
+        a.scrollIntoView({ block: 'center' })
+        const clear = mark(a)
+        if (!clear) return paragraph()
+        const flash = win.setTimeout(cancel, 2400)
+        cleanup.push(() => { win.clearTimeout(flash); clear() })
+      } catch {
+        paragraph()
+      } finally {
+        checking = false
+      }
+    }
+    const observer = new win.MutationObserver(() => { void inspect() })
+    const timeout = win.setTimeout(paragraph, 1500)
+    cleanup.push(() => { observer.disconnect(); win.clearTimeout(timeout) })
+    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-href'] })
+    await inspect()
   }
   private pencil?: Node
   editButton(host: HTMLElement, entry: Entry) {
@@ -1478,7 +2255,14 @@ export class Flow {
       })
     let id: string | null = initialId
     let selected: Entry['contexts']
+    let preview: Awaited<ReturnType<Store['previewWithdrawal']>>
+      | undefined
+    let generation = 0
+    let submitting = false
     const draw = (value: string | null) => {
+      if (submitting || this.confirmation !== modal) return
+      const request = ++generation
+      preview = undefined
       id = value
       selected = entry.contexts.filter((x) => id === null || x.id === id)
       const c = selected[0]
@@ -1508,6 +2292,23 @@ export class Flow {
             (entry.contexts.length - 1) +
             ' 条语境将保留。',
       })
+      ok.disabled = last
+      if (!last) return
+      info.createEl('p', { text: entry.path })
+      const status = info.createEl('p', { text: '正在读取词条…' })
+      const active = () => this.confirmation === modal && request === generation
+      void this.store.previewWithdrawal(entry, value).then((result) => {
+        if (!active()) return
+        status.setText('请核对全文中的手写备注后再确认。')
+        const details = info.createEl('details')
+        details.createEl('summary', { text: '查看完整正文（含手写备注）' })
+        const body = details.createEl('pre', { text: result.body })
+        body.style.cssText = 'max-height:30vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere'
+        preview = result
+        ok.disabled = false
+      }).catch((e) => {
+        if (active()) status.setText(message(e))
+      })
     }
     const actions = modal.contentEl.createDiv('vl-actions')
     const cancel = btn(actions, '取消', () => modal.close())
@@ -1515,15 +2316,25 @@ export class Flow {
       actions,
       '确认撤回',
       async () => {
+        if (submitting || ok.disabled || this.confirmation !== modal) return
+        submitting = true
+        const choice = { id, preview, selected: selected.slice() }
         ok.disabled = true
         one.disabled = all.disabled = cancel.disabled = true
         try {
-          await this.store.withdraw(entry, id)
+          await this.store.withdraw(entry, choice.id, choice.preview)
           done?.()
+          let cleanupFailed = false
           for (const d of this.drafts.filter((d) =>
-            selected.some((x) => x.id === d.id && d.path === x.path),
-          ))
-            this.remove(d)
+            choice.selected.some((x) => x.id === d.id && d.path === x.path),
+          )) {
+            try {
+              if (this.remove(d) !== false) continue
+            } catch { /* The note action has already completed. */ }
+            d.status = '撤回已完成，词篓待同步'
+            cleanupFailed = true
+          }
+          if (cleanupFailed) new Notice('撤回已完成，本机草稿未能清理，请检查词篓，无需再次撤回。')
           if (this.l.enabled) this.showResult(entry.lemma)
         } catch (e) {
           new Notice(message(e))

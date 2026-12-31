@@ -205,6 +205,29 @@ function formatContext(j: Job, block: string, sid: string, time: string) {
     '<!-- /voc-context -->',
   ].join('\n')
 }
+export function expectedBinding(target: string, before: Entry | null, j: Job, block: string) {
+  const previous = before?.contexts.find(c => c.id === j.id)
+  requireOk(!previous || !j.senseId || j.senseId === previous.senseId, '语境义项不一致')
+  return {
+    target, version: before?.version ?? FORMAT_VERSION,
+    entryId: before ? before.entryId : j.id,
+    context: { id: j.id, path: j.path, block, word: j.word,
+      senseId: previous?.senseId || j.senseId || j.id },
+  }
+}
+
+export function checkBinding(entry: Entry, expected: ReturnType<typeof expectedBinding>) {
+  requireOk(entry.path === expected.target, '词条路径不一致')
+  requireOk(entry.version === expected.version, '词条版本不一致')
+  if (entry.version === 3)
+    requireOk(expected.entryId && entry.entryId === expected.entryId, '词条标识不一致')
+  const matches = entry.contexts.filter(c => c.id === expected.context.id)
+  requireOk(matches.length === 1, '语境缺失或重复')
+  for (const key of ['path', 'block', 'word', 'senseId'] as const)
+    requireOk(matches[0][key] === expected.context[key], '语境字段不一致：' + key)
+  requireOk(entry.senses.some(s => s.id === expected.context.senseId), '语境义项缺失')
+}
+
 export function changeEntry(body: string, entry: Entry | null, j: Job, block: string) {
   const prev = entry?.contexts.find((c) => c.id === j.id)
   if (prev) {
@@ -212,6 +235,7 @@ export function changeEntry(body: string, entry: Entry | null, j: Job, block: st
       prev.block === block && prev.word === j.word && prev.path === j.path,
       '记录标识冲突，请重新选择',
     )
+    requireOk(!j.senseId || j.senseId === prev.senseId, '语境义项不一致')
     if (!j.update) {
       requireOk(
         prev.meaning === safe(j.meaning) && prev.sentence === safe(j.sentence),

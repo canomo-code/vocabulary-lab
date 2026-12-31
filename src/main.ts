@@ -1,3 +1,4 @@
+import { openAudit } from './audit'
 import { LinkColor } from './link-color'
 import { wordLinks } from './word-links'
 import { isElement, shell } from './layout'
@@ -33,6 +34,7 @@ const wordActions = [
 ] as const
 type Pick = {
   v: MarkdownView
+  file: NonNullable<MarkdownView['file']>
   path: string
   mode: string
   raw: string
@@ -56,6 +58,10 @@ export default class Lab extends Plugin {
     button: 'float',
   }
   sections = new WeakMap<Element, () => import('obsidian').MarkdownSectionInformation | null>()
+  sectionInfo(el: Element | null) {
+    while (el && !this.sections.has(el)) el = el.parentElement
+    return el && this.sections.get(el)?.()
+  }
   button?: HTMLElement
   last?: Pick
   version = 0
@@ -140,6 +146,28 @@ export default class Lab extends Plugin {
             menu.addItem((i) => i.setTitle(label).onClick(() => void this.show(p, mode)))
       }),
     )
+    this.addCommand({
+      id: 'audit-library',
+      name: '只读检查词库',
+      callback: () => {
+        this.audit?.close()
+        if (!valid(this.cfg, this.dir)) {
+          new Notice('请先设置有效的词条目录和来源目录')
+          return
+        }
+        this.audit = openAudit(this)
+      },
+    })
+    this.addCommand({
+      id: 'local-lookup',
+      name: '离线查看已收录词',
+      checkCallback: (checking) => {
+        const p = this.capture() || this.saved()
+        if (!p) return false
+        if (!checking) void this.show(p, 'local')
+        return true
+      },
+    })
     for (const [mode, label] of wordActions)
       this.addCommand({
         id: mode === 'edit' ? 'capture' : mode === 'lookup' ? 'quick-lookup' : 'to-basket',
@@ -223,10 +251,12 @@ export default class Lab extends Plugin {
     observer.observe(mainDoc.body)
     this.register(() => observer.disconnect())
     this.register(() => {
+      this.audit?.close()
       this.enabled = false
       this.reset()
     })
   }
+  audit?: ReturnType<typeof openAudit>
   enabled = true
   saved() {
     const p = this.last
@@ -300,7 +330,7 @@ export default class Lab extends Plugin {
   capture(range?: Range): Pick | undefined {
     const v = this.current()
     if (!this.ok(v) || !v.file) return
-    const base = { v, path: v.file.path, mode: v.getMode(), version: this.version }
+    const base = { v, file: v.file, path: v.file.path, mode: v.getMode(), version: this.version }
     const sel = v.contentEl.ownerDocument.getSelection()
     const r = range ?? (sel?.rangeCount ? sel.getRangeAt(0) : undefined)
     const rect = r?.getBoundingClientRect()
@@ -340,9 +370,7 @@ export default class Lab extends Plugin {
       r.endContainer.parentElement?.closest('a,code,.internal-embed,.markdown-embed')
     )
       return
-    let parent: Element | null = el
-    while (parent && !this.sections.has(parent)) parent = parent.parentElement
-    const info = parent && this.sections.get(parent)?.()
+    const info = this.sectionInfo(el)
     if (!info && !el.closest('.el-p')) return
 
     const before = r.cloneRange()
@@ -449,13 +477,14 @@ export default class Lab extends Plugin {
       mark.style.height = rect.height + 'px'
     }
   }
-  async show(p: Pick, mode: 'lookup' | 'edit' | 'basket' = 'edit') {
+  async show(p: Pick, mode: 'local' | 'lookup' | 'edit' | 'basket' = 'edit') {
     const check = () =>
       this.enabled &&
       this.version === p.version &&
       this.current() === p.v &&
       this.ok(p.v) &&
-      p.v.file?.path === p.path &&
+      p.v.file === p.file &&
+      p.file.path === p.path &&
       p.v.getMode() === p.mode
     if (!check()) return
     const src = p.mode === 'source' ? p.v.editor.getValue() : await this.app.vault.read(p.v.file!)
@@ -472,7 +501,7 @@ export default class Lab extends Plugin {
         : locateSelection(src, p.row, p.col, p.raw, p.rendered)
     this.reset()
     if (typeof hit === 'string') {
-      const action = wordActions.find(([id]) => id === mode)![1]
+      const action = mode === 'local' ? '离线查看' : wordActions.find(([id]) => id === mode)![1]
       new Notice(action + '失败，未写入。\n' + hit, 9000)
       return
     }
@@ -496,7 +525,9 @@ export default class Lab extends Plugin {
       mode,
       p.rect,
       p.paragraph,
-      mode === 'lookup' && p.mode === 'preview' ? src : undefined,
+      mode === 'basket'
+        ? undefined
+        : { view: p.v, file: p.file, path: p.path, mode: p.mode, text: src },
     )
   }
 }
@@ -725,9 +756,10 @@ class Panel extends PluginSettingTab {
     const l = this.lab
     l.reset()
     l.appearance.schedule()
+    if (scope) l.audit?.close()
     if (scope) l.book.refresh()
     l.flow.stop()
-    l.flow.active?.close()
+    l.flow.closeActive()
     if (scope) l.flow.bindDrafts()
     l.flow.hide()
     l.flow.badges()

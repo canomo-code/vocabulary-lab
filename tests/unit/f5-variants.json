@@ -1,0 +1,5 @@
+{
+  "baseline": "    } else hits = dir.children.filter((f) => fold(f.name) === key)\n",
+  "trial1": "    } else {\n      // Always inspect live children. ASCII is already NFC and lowercasing keeps its length.\n      hits = dir.children.filter(({ name }) =>\n        /[^\\x00-\\x7f]/.test(name)\n          ? fold(name) === key\n          : name.length === key.length && name.toLowerCase() === key,\n      )\n    }\n",
+  "trial2": "    } else {\n      // Reuse only this call's key for an exact match. An ASCII name cannot\n      // change length under NFC or lowercasing. Unicode still needs the full fold.\n      hits = dir.children.filter(f => {\n        const candidate = f.name\n        if (candidate === name) return true\n        if (candidate.length !== key.length && !/[^\\x00-\\x7f]/.test(candidate)) return false\n        return fold(candidate) === key\n      })\n    }\n"
+}

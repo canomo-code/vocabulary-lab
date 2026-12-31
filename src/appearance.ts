@@ -3,7 +3,7 @@ import { editStyle } from './appearance-import'
 export type { Look } from './appearance-format'
 import { clearLayout, layoutFields, senseHosts } from './field-layout'
 import { presets, decorateField } from './presets'
-import { MarkdownView, Setting } from 'obsidian'
+import { MarkdownView, Setting, TFile, type TAbstractFile } from 'obsidian'
 import type Lab from './main'
 import { localDateText, type Entry } from './store'
 import { resolveStyle, styleOptions } from './styles'
@@ -19,7 +19,10 @@ const defaults: Look = { style: 'classic', color: '#11677a', font: 'serif', size
 export class Appearance {
   look: Look
   private clean = new Map<HTMLElement, () => void>()
-  private cached = new Map<string, Promise<Entry | null>>()
+  private cached = new WeakMap<TFile, { path: string; revision: number; job: Promise<Entry | null> }>()
+  private revisions = new WeakMap<TFile, number>()
+  private generation = 0
+  private disposed = false
   private timer = 0
   constructor(private l: Lab) {
     const saved: unknown = l.app.loadLocalStorage('vl-appearance')
@@ -29,15 +32,20 @@ export class Appearance {
     const scan = () => this.schedule()
     l.registerEvent(w.on('file-open', scan))
     l.registerEvent(w.on('layout-change', scan))
-    l.registerEvent(
-      l.app.vault.on('modify', (f) => {
-        if (this.cached.delete(f.path)) scan()
-      }),
-    )
+    const invalidate = (file: TAbstractFile) => {
+      if (!(file instanceof TFile)) return
+      this.revisions.set(file, (this.revisions.get(file) ?? 0) + 1)
+      if (this.cached.delete(file) || this.managed(file.path)) scan()
+    }
+    l.registerEvent(l.app.vault.on('modify', invalidate))
+    l.registerEvent(l.app.vault.on('delete', invalidate))
+    l.registerEvent(l.app.vault.on('rename', invalidate))
     l.registerMarkdownPostProcessor((_el, ctx) => {
       if (this.managed(ctx.sourcePath)) scan()
     })
     l.register(() => {
+      this.disposed = true
+      this.generation++
       window.clearTimeout(this.timer)
       for (const reset of this.clean.values()) reset()
       this.clean.clear()
@@ -55,6 +63,8 @@ export class Appearance {
     )
   }
   schedule() {
+    if (this.disposed) return
+    this.generation++
     window.clearTimeout(this.timer)
     this.timer = window.setTimeout(() => void this.draw(), 60)
   }
@@ -105,7 +115,10 @@ export class Appearance {
     return offset - start
   }
   async draw() {
-    const live = new Set<HTMLElement>()
+    if (this.disposed || !this.l.enabled) return
+    const generation = ++this.generation
+    const current = () => this.l.enabled && !this.disposed && generation === this.generation
+    const live = new Map<HTMLElement, () => boolean>()
     for (const leaf of this.l.app.workspace.getLeavesOfType('markdown')) {
       const view = leaf.view
       if (
@@ -119,23 +132,28 @@ export class Appearance {
       const root = view.contentEl.querySelector<HTMLElement>(
         '.markdown-reading-view .markdown-preview-sizer',
       )
-      if (!root) continue
-      const path = view.file.path
-      if (!this.cached.has(path))
-        this.cached.set(
-          path,
-          this.l.flow.store.read(path, true).catch(() => null),
-        )
-      const entry = await this.cached.get(path)
-      if (
-        !entry ||
-        !this.l.enabled ||
-        view.file?.path !== path ||
-        !this.managed(path) ||
-        (this.look.style as string) === 'plain'
-      )
-        continue
-      live.add(root)
+      if (!root?.isConnected) continue
+      const file = view.file, path = file.path
+      const revision = this.revisions.get(file) ?? 0
+      const owns = () => current() && leaf.view === view &&
+        this.l.app.workspace.getLeavesOfType('markdown').includes(leaf) &&
+        view.file === file && file.path === path && view.getMode() === 'preview' &&
+        this.l.app.vault.getAbstractFileByPath(path) === file &&
+        (this.revisions.get(file) ?? 0) === revision && this.managed(path) &&
+        this.look.style !== 'plain' && root.isConnected &&
+        view.contentEl.querySelector('.markdown-reading-view .markdown-preview-sizer') === root
+      if (!owns()) continue
+      let cached = this.cached.get(file)
+      if (!cached || cached.path !== path || cached.revision !== revision) {
+        const job = this.l.flow.store.read(path, true).catch(() => null)
+        cached = { path, revision, job }
+        this.cached.set(file, cached)
+      }
+      const entry = await cached.job
+      if (!entry && this.cached.get(file) === cached) this.cached.delete(file)
+      if (!current()) return
+      if (!entry || entry.path !== path || !owns()) continue
+      live.set(root, owns)
       this.apply(root)
       if (!this.clean.has(root)) {
         root.addClass('vl-entry')
@@ -162,6 +180,7 @@ export class Appearance {
       }
       clearLayout(root)
       const headingHost = root.querySelector<HTMLElement>('.el-h1 > h1')
+      if (!owns()) return
       if (headingHost) this.l.flow.editButton(headingHost, entry)
       root.toggleClass('vl-dated', !!headingHost && Number.isFinite(entry.collectedAt))
       if (Number.isFinite(entry.collectedAt)) {
@@ -215,8 +234,10 @@ export class Appearance {
                 backlink === c.path.slice(0, -3) + '#^' + c.block
                   ? await this.occurrence(c, text)
                   : -1
+              if (!owns()) return
             }
             if (
+              owns() &&
               start >= 0 &&
               target.isConnected &&
               target.childNodes.length === 1 &&
@@ -240,7 +261,7 @@ export class Appearance {
           el.dataset.vlSource = path.split('/').pop() || ''
         }
       }
-      if (extras.size && view.file?.path === path && root.hasClass('vl-entry')) {
+      if (extras.size && owns() && root.hasClass('vl-entry')) {
         const hosts = new Map<string, ReturnType<typeof senseHosts>>()
         const lines = view.getViewData().split(/\r?\n/)
         let ordinal = -1
@@ -268,6 +289,7 @@ export class Appearance {
           if (el.dataset.vl === 'source') last = el
         }
         save()
+        if (!owns()) return
         layoutFields(
           entry.senses,
           root.querySelector('.el-h1>h1'),
@@ -276,8 +298,9 @@ export class Appearance {
         )
       }
     }
+    if (!current()) return
     for (const [el, reset] of this.clean)
-      if (!live.has(el)) {
+      if (!live.get(el)?.()) {
         reset()
         this.clean.delete(el)
       }

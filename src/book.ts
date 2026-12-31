@@ -1,14 +1,47 @@
-import { groupContexts } from './entry-format'
+import { conflict, damaged, groupContexts, legal, parse } from './entry-format'
 import { bookNavigation } from './book-navigation'
 import { layoutFields, senseHosts } from './field-layout'
-import { bookSearch, indicateMatch, searchRows } from './book-search'
-import { MarkdownView, Notice, Platform, TFile, TFolder, type WorkspaceLeaf } from 'obsidian'
+import { bookSearch, failureText, indicateMatch, searchRows, searchTarget, type BookFailure } from './book-search'
+import { MarkdownView, Modal, Notice, Platform, TFile, TFolder, type WorkspaceLeaf } from 'obsidian'
 import type Lab from './main'
 import { valid } from './core'
 import { entryHeader, localDateText, type Entry } from './store'
 
 type Segment = { start: number; end: number; height: number; estimated?: boolean }
+type Candidate = {
+  path: string
+  revision?: number
+  mtime: number
+  size: number
+  state: 'pending' | 'invalid' | 'valid'
+  failure?: BookFailure
+}
+type FailureStage = 'header' | 'body' | 'index'
+type EntryRead = Entry | BookFailure
+function readFailure(error: unknown): BookFailure {
+  const value = error as { code?: string; name?: string; message?: string } | null
+  const message = typeof error === 'string' ? error : value?.message ?? ''
+  if (value?.code === 'EACCES' || value?.code === 'EPERM' ||
+      value?.name === 'SecurityError' || value?.name === 'NotAllowedError' ||
+      /\b(?:EACCES|EPERM|(?:permission|access) denied)\b/i.test(message) || message === '词条不在指定目录' ||
+      message === '词条目录无效') return 'forbidden'
+  if (message === conflict || message === damaged) return 'invalid'
+  if (value?.code === 'ENOENT' || message === '词条文件或目录已变化' ||
+      message === '词条目录不存在') return 'missing'
+  return 'unreadable'
+}
+type Scan = {
+  note: TFile
+  folder: TFolder
+  path: string
+  generation: number
+  candidates: Map<TFile, Candidate>
+  ready: boolean
+  changing: Set<TFile>
+  reason: HTMLElement
+}
 type Page = {
+  scan?: Scan
   files?: TFile[]
   prepare?: (file: TFile) => ((entry: Entry) => void) | undefined
   chunks: Segment[]
@@ -26,8 +59,10 @@ export class Book {
   dates = new WeakMap<TFile, number>()
   parsed = new WeakMap<TFile, Entry>()
   fields = new WeakMap<TFile, ReturnType<typeof searchRows>>()
+  private generation = 0
+  private identities = new Map<string, TFile>()
   private revisions = new WeakMap<TFile, number>()
-  private reading = new WeakMap<TFile, Promise<Entry | null>>()
+  private reading = new WeakMap<TFile, Promise<EntryRead>>()
   private ribbon: HTMLElement
   timer = 0
   constructor(private l: Lab) {
@@ -49,6 +84,8 @@ export class Book {
     l.registerEvent(w.on('active-leaf-change', schedule))
     const changed = (f: { path: string }, old = '') => {
       if (f instanceof TFile) this.invalidate(f)
+      if (Array.from(this.pages.values()).some(p => p.scan?.note === f || p.path === f.path))
+        return this.refresh()
       const affectsFolder = (path: string) => !!path && (l.cfg.folder === path || l.cfg.folder.startsWith(path + '/'))
       if (l.appearance.managed(f.path) || l.appearance.managed(old) ||
         affectsFolder(f.path) || affectsFolder(old)) this.refresh()
@@ -86,7 +123,7 @@ export class Book {
         const view = l.current()
         const page = view && this.pages.get(view)
         if (
-          !page?.files?.length ||
+          !page?.files?.length || !this.ready(page) ||
           !view?.file ||
           view.getMode() !== 'preview' ||
           page.path !== view.file.path
@@ -107,10 +144,36 @@ export class Book {
     this.parsed.delete(file)
     this.fields.delete(file)
   }
-  private loadEntry(file: TFile) {
+  private fileFailure(file: TFile, path: string): BookFailure | undefined {
+    if (!this.l.appearance.managed(path) || !legal(path)) return 'forbidden'
+    if (file.path !== path || this.l.app.vault.getAbstractFileByPath(path) !== file) return 'missing'
+  }
+  private async openNote(file: TFile, path: string, current: () => boolean, newLeaf = true) {
+    if (!current()) return
+    const failure = this.fileFailure(file, path)
+    if (failure) {
+      new Notice(failureText[failure])
+      return
+    }
+    try {
+      const leaf = this.l.app.workspace.getLeaf(newLeaf)
+      const changed = this.fileFailure(file, path)
+      if (!current()) return
+      if (changed) new Notice(failureText[changed])
+      else await leaf.openFile(file)
+    } catch (error) {
+      new Notice(failureText[readFailure(error)])
+    }
+  }
+  private loadEntry(file: TFile): Promise<EntryRead> {
+    const path = file.path
+    const failure = this.fileFailure(file, path)
+    if (failure) return Promise.resolve(failure)
     const pending = this.reading.get(file)
     if (pending) return pending
-    const job = this.l.flow.store.read(file.path, true).catch(() => null).finally(() => {
+    const job = this.l.flow.store.read(path, true).then(entry =>
+      this.fileFailure(file, path) ?? (entry?.path === path ? entry : 'missing'),
+      error => this.fileFailure(file, path) ?? readFailure(error)).finally(() => {
       if (this.reading.get(file) === job) this.reading.delete(file)
     })
     this.reading.set(file, job)
@@ -125,7 +188,7 @@ export class Book {
       if (updates.some(update => !update)) return this.refresh()
       const entry = await this.loadEntry(file)
       if (!valid()) return
-      if (!entry || entry.path !== path || file.path !== path ||
+      if (typeof entry === 'string' || entry.path !== path || file.path !== path ||
           this.l.app.vault.getAbstractFileByPath(path) !== file ||
           !this.l.appearance.managed(path)) return this.refresh()
       this.dates.set(file, entry.collectedAt)
@@ -198,6 +261,42 @@ export class Book {
       this.opening = false
     }
   }
+  private ready(page: Page) {
+    return page.scan?.ready && !page.scan.changing.size
+  }
+  private snapshot(f: TFile): Candidate {
+    return { path: f.path, revision: this.revisions.get(f), mtime: f.stat.mtime, size: f.stat.size, state: 'pending' }
+  }
+  private matches(f: TFile, c: Candidate) {
+    return f.path === c.path && this.revisions.get(f) === c.revision &&
+      f.stat.mtime === c.mtime && f.stat.size === c.size &&
+      this.l.app.vault.getAbstractFileByPath(c.path) === f && this.l.appearance.managed(c.path)
+  }
+  private intact(scan: Scan) {
+    const { folder, candidates, path } = scan
+    if (path !== this.l.cfg.folder || folder.path !== path ||
+        this.l.app.vault.getAbstractFileByPath(path) !== folder) return false
+    let count = 0
+    for (const f of folder.children) {
+      if (!(f instanceof TFile) || !this.l.appearance.managed(f.path)) continue
+      const c = candidates.get(f)
+      if (!c || !this.matches(f, c)) return false
+      count++
+    }
+    return count === candidates.size
+  }
+  private checkIndex(view: MarkdownView, page: Page, generation: number) {
+    const { l } = this, scan = page.scan
+    if (!scan || !l.enabled || l.current() !== view || this.pages.get(view) !== page ||
+        !this.ready(page) || scan.generation !== generation || view.getMode() !== 'preview' ||
+        view.file !== scan.note || scan.note.path !== page.path ||
+        l.app.vault.getAbstractFileByPath(page.path) !== scan.note ||
+        !this.bookPaths().includes(page.path) || !this.intact(scan))
+      throw Error('词汇书已变化或整理未完成，请重试整理')
+    if (l.app.workspace.getLeavesOfType('markdown').some(({ view: other }) =>
+      other instanceof MarkdownView && other.file?.path === page.path && other.getMode() === 'source'))
+      throw Error('请先保存并关闭目录的编辑窗口')
+  }
   private async writeIndex(view: MarkdownView, page: Page) {
     const file = view.file,
       files = page.files,
@@ -206,45 +305,69 @@ export class Book {
     const begin = '<!-- vl-index -->',
       end = '<!-- /vl-index -->'
     try {
-      if (
-        l.app.workspace
-          .getLeavesOfType('markdown')
-          .some(
-            (leaf) =>
-              leaf.view instanceof MarkdownView &&
-              leaf.view.file === file &&
-              leaf.view.getMode() === 'source',
-          )
-      )
-        throw Error('请先保存并关闭目录的编辑窗口')
+      const generation = page.scan?.generation ?? -1
+      this.checkIndex(view, page, generation)
       const links = files.map((f) => {
         if (!l.appearance.managed(f.path) || /[#^|[\]\r\n]/.test(f.path))
           throw Error('词条目录已变化或路径无效')
         return '- [[' + f.path.slice(0, -3) + '|' + f.basename.slice(4) + ']]'
       })
+      const split = (text: string) => {
+        if (!text.includes(begin) && !text.includes(end))
+          return { raw: null, lines: [], before: text, after: '' }
+        const parts = text.split(begin), rest = parts[1]?.split(end)
+        if (parts.length !== 2 || rest?.length !== 2 || parts[0].includes(end))
+          throw Error('目录标记异常，已停止更新')
+        const lines = rest[0].split(/\r?\n/).filter(line => line.trim())
+        if (!lines.every(line => /^- \[\[[^[\]]+\]\]$/.test(line)))
+          throw Error('目录标记内存在手写内容，已停止更新')
+        return { raw: begin + rest[0] + end, lines, before: parts[0], after: rest[1] }
+      }
+      const preview = split(await l.app.vault.read(file))
+      this.checkIndex(view, page, generation)
+      const difference = (from: string[], against: string[]) => {
+        const counts = new Map<string, number>()
+        for (const line of against) counts.set(line, (counts.get(line) ?? 0) + 1)
+        return from.filter(line => {
+          const n = counts.get(line)
+          if (!n) return true
+          counts.set(line, n - 1)
+          return false
+        })
+      }
+      const removed = difference(preview.lines, links)
+      if (removed.length) {
+        if (page.scan && Array.from(page.scan.candidates.values()).some(c => c.state === 'invalid'))
+          page.scan.reason.setText('格式异常，待移除：' + removed.join('、'))
+        const confirmed = await new Promise<boolean>(resolve => {
+          const dialog = new Modal(l.app)
+          dialog.setTitle('更新词汇书目录')
+          const show = (name: string, rows: string[]) => {
+            dialog.contentEl.createEl('h4', { text: name + ' ' + rows.length + ' 项' })
+            for (const text of rows) dialog.contentEl.createEl('div', { text })
+          }
+          show('移除', removed)
+          show('新增', difference(links, preview.lines))
+          let accepted = false
+          dialog.onClose = () => resolve(accepted)
+          dialog.contentEl.createEl('button', { text: '取消' }).onclick = () => dialog.close()
+          dialog.contentEl.createEl('button', { text: '确认更新', cls: 'mod-warning' }).onclick = () => {
+            accepted = true
+            dialog.close()
+          }
+          dialog.open()
+        })
+        if (!confirmed) return
+        this.checkIndex(view, page, generation)
+      }
       await l.app.vault.process(file, (text) => {
-        if (
-          !l.enabled ||
-          this.pages.get(view) !== page ||
-          view.file !== file ||
-          page.path !== file.path ||
-          !this.bookPaths().includes(file.path)
-        )
-          throw Error('词汇书已切换')
+        this.checkIndex(view, page, generation)
+        const latest = split(text)
+        if (latest.raw !== preview.raw) throw Error('目录段已变化，请重新预览')
         const eol = text.includes('\r\n') ? '\r\n' : '\n'
         const chunk = [begin, ...links, end].join(eol)
-        if (!text.includes(begin) && !text.includes(end))
-          return text + (text ? eol + eol : '') + chunk + eol
-        const parts = text.split(begin),
-          rest = parts[1]?.split(end)
-        if (
-          parts.length !== 2 ||
-          rest?.length !== 2 ||
-          parts[0].includes(end) ||
-          !rest[0].split(/\r?\n/).every((line) => !line.trim() || /^- \[\[[^[\]]+\]\]$/.test(line))
-        )
-          throw Error('目录标记内存在手写内容，已停止更新')
-        return parts[0] + chunk + rest[1]
+        return latest.raw === null ? text + (text ? eol + eol : '') + chunk + eol :
+          latest.before + chunk + latest.after
       })
       new Notice('已更新 ' + links.length + ' 个词条链接', 1400)
     } catch (e) {
@@ -307,7 +430,9 @@ export class Book {
         continue
       const path = v.file.path
       live.add(v)
-      if (this.pages.get(v)?.path !== path) {
+      const previous = this.pages.get(v)
+      if (!previous || previous.path !== path || previous.scan?.note !== v.file ||
+          previous.scan.path !== l.cfg.folder || previous.scan.folder !== l.app.vault.getAbstractFileByPath(l.cfg.folder)) {
         this.close(v)
         const root = v.contentEl.createDiv('vl-book')
         root.dataset.folder = l.cfg.folder
@@ -352,7 +477,7 @@ export class Book {
       { root, path } = page
     const current = () => this.pages.get(v) === page && v.file?.path === path && l.enabled
     const folder = l.app.vault.getAbstractFileByPath(l.cfg.folder)
-    if (!(folder instanceof TFolder)) return
+    if (!(folder instanceof TFolder) || !v.file) return
     const wrap = root.createDiv('vl-pages')
     const toolbar = wrap.createDiv('vl-book-tools')
     const head = toolbar.createDiv('vl-book-head')
@@ -385,6 +510,35 @@ export class Book {
     const files = folder.children.filter(
       (f): f is TFile => f instanceof TFile && l.appearance.managed(f.path),
     )
+    const state: Scan = {
+      note: v.file, folder, path: folder.path, generation: ++this.generation,
+      candidates: new Map(),
+      ready: false, changing: new Set(), reason: toolbar.createDiv(),
+    }
+    page.scan = state
+    state.reason.setText('整理完成前无法更新目录')
+    const liveScan = () => current() && page.scan === state && v.file === state.note &&
+      l.app.vault.getAbstractFileByPath(path) === state.note &&
+      folder.path === l.cfg.folder && l.app.vault.getAbstractFileByPath(state.path) === folder
+    const readHeader = async (f: TFile, c: Candidate): Promise<{ body: string; stamp: number } | BookFailure> => {
+      const failure = this.fileFailure(f, c.path)
+      if (failure) return failure
+      try {
+        const body = await l.app.vault.cachedRead(f)
+        const header = entryHeader(body)
+        return header && Number.isFinite(header.collectedAt) ? { body, stamp: header.collectedAt } : 'invalid'
+      } catch (error) {
+        return this.fileFailure(f, c.path) ?? readFailure(error)
+      }
+    }
+    const previous = this.identities
+    this.identities = new Map()
+    for (const f of files) {
+      const old = previous.get(f.path)
+      if (old && old !== f) this.invalidate(f)
+      this.identities.set(f.path, f)
+      state.candidates.set(f, this.snapshot(f))
+    }
     // Only first-save timestamps participate in ordering. Limit concurrent cold reads.
     type Stamp = [number, number, number]
     const missing = files.filter((f) => !this.dates.has(f))
@@ -423,12 +577,15 @@ export class Book {
       const scan = async () => {
         while (current() && next < pending.length) {
           const f = pending[next++]
-          if (!l.appearance.managed(f.path)) continue
-          const revision = this.revisions.get(f)
-          const body = await l.app.vault.cachedRead(f).catch(() => '')
-          if (!current() || revision !== this.revisions.get(f)) return
-          const header = entryHeader(body)
-          if (header) this.dates.set(f, header.collectedAt)
+          const c = state.candidates.get(f)!
+          const result = await readHeader(f, c)
+          if (!current() || page.scan !== state || !this.matches(f, c) ||
+              folder.path !== l.cfg.folder || l.app.vault.getAbstractFileByPath(state.path) !== folder) return
+          if (typeof result !== 'string') this.dates.set(f, result.stamp)
+          else {
+            c.failure = result
+            if (result === 'invalid') c.state = 'invalid'
+          }
           completed++
           if (completed % 16 === 0 && performance.now() - last > 60) {
             progress.setText('整理词条 ' + completed + ' / ' + files.length)
@@ -439,10 +596,18 @@ export class Book {
       await Promise.all(Array.from({ length: Math.min(16, pending.length) }, scan))
       if (!current()) return
     }
+    if (!current() || page.scan !== state) return
+    if (v.file !== state.note || !this.intact(state)) return this.refresh()
+    for (const [f, c] of state.candidates) {
+      if (Number.isFinite(this.dates.get(f))) {
+        c.state = 'valid'
+        c.failure = undefined
+      }
+    }
     const sorted = files
       .filter((f) => Number.isFinite(this.dates.get(f)))
       .sort((a, b) => this.dates.get(a)! - this.dates.get(b)! || a.path.localeCompare(b.path))
-    if (dirty)
+    const saveDates = () => {
       try {
         l.app.saveLocalStorage(
           'vl-book-times',
@@ -451,45 +616,119 @@ export class Book {
       } catch {
         /* A full cache must not prevent reading. */
       }
+    }
+    if (dirty) saveDates()
     page.files = sorted
-    total.setText('已收录 ' + sorted.length + ' 词')
-    if (!sorted.length)
+    const rejected = () => [...state.candidates].filter(([, c]) => c.state !== 'valid')
+    const retryAll = rejected().length ? toolbar.createEl('button', { text: '重试整理' }) : undefined
+    if (retryAll) retryAll.onclick = async () => {
+      if (!liveScan() || retryAll.disabled) return
+      retryAll.disabled = true
+      try {
+        for (const [file] of rejected()) if (liveScan()) await retryItem(file)
+      } finally {
+        retryAll.disabled = false
+      }
+    }
+    const updateReady = () => {
+      const pending = rejected().filter(([, c]) => c.state === 'pending').length
+      total.setText('已收录 ' + sorted.length + ' 词')
+      state.ready = !pending && sorted.length > 0
+      state.reason.setText(state.changing.size ? '词条变更中，暂不能更新目录' :
+        pending ? '未确认 ' + pending + ' 项，暂不能更新目录' :
+        !sorted.length ? '没有有效词条，无法更新目录' : '')
+      if (retryAll) retryAll.hidden = !rejected().length
+    }
+    updateReady()
+    if (!files.length)
       entries.createEl('p', {
         cls: 'vl-empty',
         text: '还没有可展示的词条。在文稿中选词并确认收录后，词条会出现在这里。',
       })
     let busy = false
-    const failed = new Set<number>()
-    const large = sorted.length > 36
+    const failed = new Map<TFile, BookFailure>()
+    let large = sorted.length > 36
     // Limit layout work per scroll batch on phones. Sparse jumps keep coarse spacers.
     const scrollBatch = Platform.isMobile ? 6 : 10
     // Share concurrent reads without retaining search-only entries in the display cache.
-    const stamps = sorted.map(file => this.dates.get(file))
+    const stamps = new Map(sorted.map(file => [file, this.dates.get(file)]))
     const indices = new Map(sorted.map((file, index) => [file, index]))
-    const read = async (i: number) => {
+    const read = async (i: number): Promise<EntryRead> => {
       const file = sorted[i]
-      if (!current() || !file || !l.appearance.managed(file.path)) return null
+      if (!current() || !file) return 'missing'
+      const c = state.candidates.get(file)!
+      const failure = this.fileFailure(file, c.path)
+      if (failure) return failure
       const existing = this.parsed.get(file)
       if (existing) return existing
       const revision = this.revisions.get(file)
       const entry = await this.loadEntry(file)
-      if (revision !== this.revisions.get(file)) return null
-      if (entry && current()) this.parsed.set(file, entry)
+      if (revision !== this.revisions.get(file)) return 'missing'
+      if (typeof entry !== 'string' && current()) this.parsed.set(file, entry)
       return entry
     }
+    type FailureItem = {
+      stages: Map<FailureStage, BookFailure>
+      row: HTMLElement
+      description: HTMLElement
+      retry: HTMLButtonElement
+    }
+    const failureList = toolbar.createEl('details', { cls: 'vl-book-failures' })
+    failureList.hidden = true
+    const failureCount = failureList.createEl('summary')
+    const failureRows = failureList.createDiv('vl-book-failure-list')
+    const issues = new Map<TFile, FailureItem>()
     let sparse = false
     const status = () => {
       const loaded = !sparse && page.count < sorted.length ? '已加载 ' + page.count : ''
-      const message = [loaded, failed.size ? failed.size + ' 条格式异常' : '']
+      const message = [loaded, issues.size ? issues.size + ' 条无法读取或解析' : '']
         .filter(Boolean)
         .join(' · ')
       if (progress.textContent !== message) progress.setText(message)
       const hide = page.count >= sorted.length
       if (more.hidden !== hide) more.hidden = hide
     }
+    const stageText: Record<FailureStage, string> = { header: '整理', body: '正文', index: '搜索索引' }
+    const setIssue = (file: TFile, stage: FailureStage, reason?: BookFailure) => {
+      let item = issues.get(file)
+      if (item && item.stages.get(stage) === reason) return
+      if (!item) {
+        if (!reason) return
+        const name = state.candidates.get(file)!.path
+        const row = failureRows.createDiv('vl-book-failure')
+        row.dataset.path = name
+        const description = row.createDiv('vl-book-failure-description')
+        const retry = row.createEl('button', { cls: 'vl-book-retry', text: '重试', attr: { 'aria-label': '重试 ' + name } })
+        retry.onclick = () => retryItem(file)
+        row.createEl('button', { cls: 'vl-book-open-failed', text: '打开原笔记' }).onclick = () => {
+          if (!issues.has(file) || !current()) return
+          return this.openNote(file, name, current)
+        }
+        item = { stages: new Map(), row, description, retry }
+        issues.set(file, item)
+      }
+      if (reason) item.stages.set(stage, reason)
+      else item.stages.delete(stage)
+      if (item.stages.size) item.description.setText(
+        [...item.stages].map(([kind, why]) => stageText[kind] + ' ' + failureText[why]).join(' · ') +
+        '：' + state.candidates.get(file)!.path)
+      else {
+        item.row.remove()
+        issues.delete(file)
+      }
+      failureList.hidden = !issues.size
+      failureCount.setText('失败清单 ' + issues.size + ' 项')
+      status()
+    }
+    const setBodyFailure = (file: TFile, reason?: BookFailure) => {
+      if (reason) failed.set(file, reason)
+      else failed.delete(file)
+      setIssue(file, 'body', reason)
+    }
+    for (const [file, c] of rejected()) setIssue(file, 'header', c.failure ?? 'unreadable')
     status()
     const mounted = new WeakMap<HTMLElement, object>()
-    const inflight = new WeakMap<HTMLElement, Promise<void>>()
+    const inflight = new Map<HTMLElement, Promise<void>>()
     const mount = (box: HTMLElement, seg: Segment) => {
       const existing = inflight.get(box)
       if (existing) return existing
@@ -502,7 +741,7 @@ export class Book {
       const token = {}
       mounted.set(box, token)
       const group = sorted.slice(seg.start, seg.end)
-      let rows: (Entry | null)[]
+      let rows: EntryRead[]
       // A segment may be waiting on a slow neighbour when another row changes.
       for (;;) {
         const versions = group.map(file => this.revisions.get(file))
@@ -513,11 +752,11 @@ export class Book {
       const frag = createDiv()
       rows.forEach((entry, j) => {
         const index = seg.start + j
-        if (entry) {
-          failed.delete(index)
-          this.article(frag, entry, path, index)
+        if (typeof entry !== 'string') {
+          setBodyFailure(group[j])
+          this.article(frag, entry, path, index, group[j])
           ;(frag.lastElementChild as HTMLElement).dataset.wordIndex = String(index)
-        } else failed.add(index)
+        } else setBodyFailure(group[j], entry)
       })
       const oldHeight = seg.height
       const above =
@@ -578,88 +817,321 @@ export class Book {
       if (!more.hidden) page.observer?.observe(more)
     }
     more.onclick = () => void batch()
+    const articleAt = (box: HTMLElement, index: number) =>
+      box.querySelector<HTMLElement>('[data-word-index="' + index + '"]')
+    const insertArticle = (box: HTMLElement, seg: Segment, index: number, entry: Entry) => {
+      const existing = articleAt(box, index)
+      if (existing) return existing
+      const fragment = createDiv()
+      this.article(fragment, entry, path, index, sorted[index])
+      const node = fragment.firstElementChild as HTMLElement
+      node.dataset.wordIndex = String(index)
+      const before = box.getBoundingClientRect()
+      const above = before.bottom <= root.getBoundingClientRect().top + toolbar.offsetHeight + 4
+      const next = Array.from(box.children).find(child =>
+        Number((child as HTMLElement).dataset.wordIndex) > index)
+      box.insertBefore(node, next ?? null)
+      const height = box.getBoundingClientRect().height
+      seg.height = height
+      if (above) {
+        root.scrollTop += height - before.height
+        rememberPosition()
+      }
+      return node
+    }
+    const recoverBody = async (file: TFile, entry: Entry, snapshot: Candidate) => {
+      if (!current() || !this.matches(file, snapshot)) return
+      const index = indices.get(file)!
+      this.parsed.set(file, entry)
+      const at = page.chunks.findIndex(seg => seg.start <= index && seg.end > index)
+      if (at !== -1) {
+        const box = entries.children[at] as HTMLElement
+        const work = inflight.get(box)
+        if (work) await work
+        if (!current() || !this.matches(file, snapshot)) return
+        // A recycled segment needs only the recovered cached entry on its next mount.
+        const rank = indices.get(file)!
+        if (mounted.has(box)) insertArticle(box, page.chunks[at], rank, entry)
+      }
+      setBodyFailure(file)
+    }
     let request = 0
     let clearMatch: (() => void) | undefined
-    const { bar, update } = bookSearch(
+    const { bar, update, insert } = bookSearch(
       wrap,
       sorted,
       current,
-      async (file) => {
-        if (!current() || !l.appearance.managed(file.path)) return null
+      async (file, retry) => {
+        if (!current()) return 'missing'
+        const c = state.candidates.get(file)!
+        const failure = this.fileFailure(file, c.path)
+        if (failure) return failure
         const memo = this.fields.get(file)
-        if (memo) return memo
-        const revision = this.revisions.get(file)
+        if (memo && !(retry && failed.has(file))) return memo
+        const snapshot = this.snapshot(file)
         const entry = this.parsed.get(file) ?? (await this.loadEntry(file))
-        if (!entry || !current() || revision !== this.revisions.get(file)) return null
+        if (!current() || !this.matches(file, snapshot)) return 'missing'
+        if (typeof entry === 'string') {
+          if (retry && failed.has(file)) setBodyFailure(file, entry)
+          return entry
+        }
         const fields = searchRows(entry)
         this.fields.set(file, fields)
+        if (retry && failed.has(file)) await recoverBody(file, entry, snapshot)
         return fields
       },
       async (index, target, query) => {
         const ticket = ++request
-        const live = () => current() && ticket === request
+        const file = sorted[index], snapshot = this.snapshot(file)
+        const live = () => current() && ticket === request && this.matches(file, snapshot)
         if (!live()) return
-        // Skip unloaded ranges with cheap, measured-on-demand spacers.
-        while (busy && live())
-          await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
-        if (!live()) return
-        page.observer?.unobserve(more)
-        const estimate = Math.max(240, entries.clientHeight / Math.max(1, page.count)) || 400
-        while (page.count <= index) {
-          const start = page.count,
-            end = Math.min(sorted.length, start + (large ? 10 : 3))
-          const seg = { start, end, height: large ? (end - start) * estimate : 0, estimated: large }
-          const box = add(seg)
-          if (!large) await mount(box, seg)
+        try {
+          // Skip unloaded ranges with cheap, measured-on-demand spacers.
+          while (busy && live())
+            await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
           if (!live()) return
-        }
-        const at = page.chunks.findIndex((seg) => seg.start <= index && seg.end > index)
-        const box = entries.children[at] as HTMLElement
-        await mount(box, page.chunks[at])
-        if (!live()) return
-        status()
-        const article = box.querySelector<HTMLElement>('[data-word-index="' + index + '"]')
-        const hit = target
-          ? article?.querySelector<HTMLElement>(
-              '[data-vl-target="' + target + '"],[data-vl-aliases~="' + target + '"]',
-            )
-          : article
-        if (hit) {
-          const context = target
-            ? Math.min(
-                root.clientHeight * 0.32,
-                Math.max(0, hit.getBoundingClientRect().top - article!.getBoundingClientRect().top),
+          page.observer?.unobserve(more)
+          const estimate = Math.max(240, entries.clientHeight / Math.max(1, page.count)) || 400
+          while (page.count <= index) {
+            const start = page.count,
+              end = Math.min(sorted.length, start + (large ? 10 : 3))
+            const seg = { start, end, height: large ? (end - start) * estimate : 0, estimated: large }
+            const box = add(seg)
+            if (!large) await mount(box, seg)
+            if (!live()) return
+          }
+          const at = page.chunks.findIndex((seg) => seg.start <= index && seg.end > index)
+          const box = entries.children[at] as HTMLElement
+          const job = mount(box, page.chunks[at])
+          const token = mounted.get(box)
+          const attached = () => live() && token && mounted.get(box) === token &&
+            entries.children[at] === box && box.parentElement === entries
+          await job
+          if (!attached()) return
+          status()
+          const find = () => articleAt(box, index)
+          let article = find()
+          if (!article && failed.has(file)) {
+            const entry = await read(index)
+            if (!attached()) return
+            article = find()
+            if (!article && typeof entry !== 'string' && entry.path === snapshot.path) {
+              article = insertArticle(box, page.chunks[at], index, entry)
+              setBodyFailure(file)
+            }
+            if (!article) {
+              if (typeof entry === 'string') setBodyFailure(file, entry)
+              const message = root.ownerDocument.createDocumentFragment()
+              message.createSpan({ text: '无法读取或解析' })
+              message.createEl('button', { text: '打开原笔记' }).onclick = () => {
+                if (!current() || ticket !== request) return
+                const failure = this.fileFailure(file, snapshot.path)
+                if (!failure && !this.matches(file, snapshot)) new Notice(failureText.missing)
+                else void this.openNote(file, snapshot.path, current)
+              }
+              new Notice(message, 8000)
+              return
+            }
+          }
+          const hit = target
+            ? article?.querySelector<HTMLElement>(
+                '[data-vl-target="' + target + '"],[data-vl-aliases~="' + target + '"]',
               )
-            : 0
-          reveal(true)
-          const top = toolbar.offsetHeight + 2 + context
-          root.scrollTop += hit.getBoundingClientRect().top - root.getBoundingClientRect().top - top
-          rememberPosition()
-          clearMatch?.()
-          clearMatch = indicateMatch(hit, query)
-        } else new Notice('该词条格式异常，无法定位')
-        if (!more.hidden) page.observer?.observe(more)
+            : article
+          if (hit) {
+            const context = target
+              ? Math.min(
+                  root.clientHeight * 0.32,
+                  Math.max(0, hit.getBoundingClientRect().top - article!.getBoundingClientRect().top),
+                )
+              : 0
+            reveal(true)
+            const top = toolbar.offsetHeight + 2 + context
+            root.scrollTop += hit.getBoundingClientRect().top - root.getBoundingClientRect().top - top
+            rememberPosition()
+            clearMatch?.()
+            clearMatch = indicateMatch(hit, query)
+          } else new Notice('目标字段已变化，请重新搜索')
+        } finally {
+          if (current() && ticket === request && !more.hidden) page.observer?.observe(more)
+        }
+      },
+      {
+        change: (file, reason) => setIssue(file, 'index', reason),
+        open: file => {
+          const c = state.candidates.get(file)
+          if (c) void this.openNote(file, c.path, current)
+        },
       },
     )
+    const targetFailure = (file: TFile, snapshot: Candidate): BookFailure | undefined =>
+      this.fileFailure(file, snapshot.path) ?? (!liveScan() || !this.matches(file, snapshot) ? 'missing' : undefined)
+    const retryHeader = async (file: TFile, c: Candidate) => {
+      const result = await readHeader(file, c)
+      if (!current() || targetFailure(file, c)) return
+      if (typeof result === 'string') {
+        c.state = result === 'invalid' ? 'invalid' : 'pending'
+        c.failure = result
+        setIssue(file, 'header', result)
+        return
+      }
+      // The cached header read already supplied the body. Respect open editor
+      // buffers through Store.read, otherwise parse those same bytes once.
+      let entry: EntryRead
+      try {
+        const editing = l.app.workspace.getLeavesOfType('markdown').some(({ view }) =>
+          view instanceof MarkdownView && view.file?.path === c.path && view.getMode() === 'source')
+        entry = editing ? await this.loadEntry(file) : parse(result.body, c.path)
+      } catch (error) {
+        entry = readFailure(error)
+      }
+      // Existing segments can be waiting for other reads. Let them attach before
+      // adjusting their ranges, so an old range cannot replace the inserted row.
+      while (inflight.size && liveScan()) await Promise.all(inflight.values())
+      if (!current() || targetFailure(file, c)) return
+      const rank = sorted.findIndex(other => result.stamp < stamps.get(other)! ||
+        (result.stamp === stamps.get(other) && file.path.localeCompare(other.path) < 0))
+      const index = rank < 0 ? sorted.length : rank
+      let at = page.chunks.findIndex(seg => index < seg.end)
+      if (at < 0 && page.count === sorted.length && page.chunks.length) at = page.chunks.length - 1
+      ++request
+      this.dates.set(file, result.stamp)
+      stamps.set(file, result.stamp)
+      c.state = 'valid'
+      c.failure = undefined
+      sorted.splice(index, 0, file)
+      for (let i = index; i < sorted.length; i++) indices.set(sorted[i], i)
+      const fields = typeof entry === 'string' ? entry : searchRows(entry)
+      if (typeof entry !== 'string' && typeof fields !== 'string') {
+        this.parsed.set(file, entry)
+        this.fields.set(file, fields)
+      }
+      if (at >= 0) {
+        for (let i = at; i < page.chunks.length; i++) {
+          if (i > at) page.chunks[i].start++
+          page.chunks[i].end++
+        }
+        page.count++
+        for (const box of Array.from(entries.children).slice(at)) {
+          for (const node of Array.from(box.children) as HTMLElement[]) {
+            const previous = Number(node.dataset.wordIndex)
+            if (!(previous >= index)) continue
+            node.dataset.wordIndex = String(previous + 1)
+            const ordinal = node.querySelector<HTMLElement>('.vl-collected > span')
+            ordinal?.setText(String(previous + 2).padStart(2, '0'))
+            ordinal?.setAttribute('aria-label', '第 ' + (previous + 2) + ' 词')
+          }
+        }
+        const box = entries.children[at] as HTMLElement
+        const seg = page.chunks[at]
+        if (typeof entry !== 'string') {
+          if (mounted.has(box)) insertArticle(box, seg, index, entry)
+          else if (seg.height) {
+            const before = box.getBoundingClientRect(), oldHeight = seg.height
+            seg.height += oldHeight / (seg.end - seg.start - 1)
+            box.setCssStyles({ height: seg.height + 'px' })
+            if (before.bottom <= root.getBoundingClientRect().top + toolbar.offsetHeight + 4) {
+              root.scrollTop += seg.height - oldHeight
+              rememberPosition()
+            }
+          }
+        }
+      } else if (!page.count && sorted.length === 1) {
+        const seg = { start: 0, end: 1, height: 0 }
+        const box = add(seg)
+        mounted.set(box, {})
+        if (typeof entry !== 'string') insertArticle(box, seg, index, entry)
+      }
+      if (!large && sorted.length > 36) {
+        large = true
+        for (const box of Array.from(entries.children)) page.window!.observe(box)
+      }
+      setIssue(file, 'header')
+      if (typeof entry === 'string') setBodyFailure(file, entry)
+      insert(index, file, fields)
+      saveDates()
+      status()
+      if (!more.hidden && !busy) {
+        more.disabled = false
+        page.observer?.observe(more)
+      }
+    }
+    const retryItem = async (file: TFile) => {
+      const item = issues.get(file), c = state.candidates.get(file)
+      if (!current() || !item || !c || item.retry.disabled) return
+      const blocked = (reason: BookFailure) => {
+        for (const stage of item.stages.keys()) setIssue(file, stage, reason)
+        new Notice(failureText[reason])
+      }
+      const initialFailure = targetFailure(file, c)
+      if (initialFailure) return blocked(initialFailure)
+      item.retry.disabled = true
+      const header = item.stages.has('header')
+      if (header) {
+        state.changing.add(file)
+        state.generation = ++this.generation
+        updateReady()
+      }
+      try {
+        if (header) {
+          await retryHeader(file, c)
+          const failure = targetFailure(file, c)
+          if (current() && failure) blocked(failure)
+          return
+        }
+        const entry = this.parsed.get(file) ?? await this.loadEntry(file)
+        if (!current()) return
+        const failure = targetFailure(file, c)
+        if (failure) return blocked(failure)
+        if (typeof entry === 'string') {
+          if (item.stages.has('body')) setBodyFailure(file, entry)
+          if (item.stages.has('index')) update(indices.get(file)!, entry)
+          return
+        }
+        const fields = searchRows(entry)
+        this.fields.set(file, fields)
+        if (item.stages.has('body')) await recoverBody(file, entry, c)
+        if (current() && !targetFailure(file, c)) update(indices.get(file)!, fields)
+      } catch (error) {
+        if (current()) blocked(readFailure(error))
+      } finally {
+        if (header && current()) {
+          state.changing.delete(file)
+          updateReady()
+        }
+        item.retry.disabled = false
+      }
+    }
     page.prepare = file => {
       const index = indices.get(file)
       if (index === undefined || !current() || folder.path !== l.cfg.folder) return
+      if (!state.ready || !state.candidates.has(file)) return
+      state.changing.add(file)
+      state.generation = ++this.generation
+      state.reason.setText('词条变更中，暂不能更新目录')
+      const next = this.snapshot(file)
       update(index)
       return entry => {
         if (!current()) return
-        if (entry.collectedAt !== stamps[index]) return this.refresh()
-        update(index, this.fields.get(file))
-        const old = entries.querySelector<HTMLElement>('[data-word-index="' + index + '"]')
+        if (entry.collectedAt !== stamps.get(file) || !this.matches(file, next) ||
+            next.path !== state.candidates.get(file)?.path) return this.refresh()
+        next.state = 'valid'
+        state.candidates.set(file, next)
+        state.changing.delete(file)
+        updateReady()
+        const rank = indices.get(file)!
+        update(rank, this.fields.get(file))
+        const old = entries.querySelector<HTMLElement>('[data-word-index="' + rank + '"]')
         if (!old) {
-          if (failed.has(index)) this.refresh()
+          if (failed.has(file)) this.refresh()
           return
         }
         const box = old.parentElement!
         const segment = page.chunks[Number(box.dataset.segment)]
         const frag = createDiv()
-        this.article(frag, entry, path, index)
+        this.article(frag, entry, path, rank, file)
         const article = frag.firstElementChild as HTMLElement
-        article.dataset.wordIndex = String(index)
+        article.dataset.wordIndex = String(rank)
         const before = old.getBoundingClientRect()
         const above = before.bottom <= root.getBoundingClientRect().top + toolbar.offsetHeight + 4
         const top = root.scrollTop
@@ -725,7 +1197,7 @@ export class Book {
     )
     if (!more.hidden) page.observer.observe(more)
   }
-  article(parent: HTMLElement, e: Entry, host: string, index: number) {
+  article(parent: HTMLElement, e: Entry, host: string, index: number, note: TFile) {
     const { l } = this
     const el = parent.createEl('article', {
       cls: l.appearance.look.style === 'plain' ? '' : 'vl-entry',
@@ -743,7 +1215,7 @@ export class Book {
     const h = el.createDiv('el-h1').createEl('h1')
     h.createEl('a', { text: e.lemma, href: '#' }).onclick = (ev) => {
       ev.preventDefault()
-      if (l.appearance.managed(e.path)) void l.app.workspace.openLinkText(e.path, host, false)
+      void this.openNote(note, e.path, () => l.enabled, false)
     }
     l.flow.editButton(h, e)
     const field = (key: string, label: string, value: string) => {
@@ -761,7 +1233,8 @@ export class Book {
     for (const s of e.senses) {
       el.createDiv('el-h2').createEl('h2', { text: s.zh || '待补充' }).dataset.vlTarget =
         'zh-' + s.id
-      const pos = field('pos', '词性', s.pos)
+      const pos = field('pos', '词性', s.pos ?? '')
+      pos.dataset.vlTarget = searchTarget('pos', s.id)
       const en = field('en', 'English Definition', s.en)
       en.dataset.vlTarget = 'en-' + s.id
       let last = en.parentElement!
