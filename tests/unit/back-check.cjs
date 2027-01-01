@@ -107,7 +107,8 @@ function setup() {
   }
   x.current = { file: { path: source } }
   const workspace = {
-    async openLinkText() {
+    async openLinkText(target) {
+      x.target = target
       x.opened++
       x.current = view
     },
@@ -145,6 +146,7 @@ function setup() {
   x.mount = async (id = 'a', url = href(id)) => {
     const a = {
       dataset: { href: url },
+      closest: () => null,
       isConnected: true,
       scrollIntoView: () => x.scrolls.push(id),
       addClass: () => x.flashes.push(id),
@@ -164,6 +166,68 @@ function setup() {
   return x
 }
 async function main() {
+  // A move can shorten either or both wikilinks. Never navigate by basename alone.
+  for (const mode of ['both', 'return', 'forward', 'editor', 'wrongEntry', 'wrongBlock', 'outside', 'missing', 'duplicate']) {
+    const x = setup(), f = x.flow
+    const host = 'Books/00_Vocabulary.md'
+    const link = mode === 'forward' ? path : 'doc'
+    const target = mode === 'return' ? href('a') : 'VOC-bank#^ctx-a'
+    x.current.file.path = host
+    x.body = 'A [[' + target + '|bank]]. ^' + (mode === 'wrongBlock' ? 'p2' : 'p')
+    if (mode === 'duplicate') x.body += ' ' + x.body
+    f.store.read = async () => ({ contexts: [{ id: 'a', path: link + '.md', block: 'p' }] })
+    f.app.metadataCache = {
+      getFirstLinkpathDest(name, from) {
+        if (name === 'doc' && from === source) return mode === 'missing' ? null : x.file
+        if (name === 'VOC-bank' && from === dest) return { path: mode === 'wrongEntry' ? 'Other/VOC-bank.md' : source }
+        return null
+      },
+    }
+    f.l.permitted = p => mode !== 'outside' && p === dest
+    let reads = 0
+    f.app.vault.read = async () => { reads++; return x.body }
+    if (mode === 'editor') { x.mode = 'source'; x.buffer = x.body }
+    await x.mount('a', target)
+    await f.back(source, link, 'p', 'a', host)
+    await advance(4000)
+    if (['both', 'return', 'forward', 'editor'].includes(mode)) {
+      assert.equal(x.target, path + '#^p', mode)
+      if (mode === 'editor') assert.equal(x.selected[2], 'bank')
+      else assert.deepEqual(x.flashes, ['a'], mode)
+    } else assert.equal(x.opened, 0, mode)
+    if (mode === 'outside' || mode === 'missing') assert.equal(reads, 0, mode)
+    x.clean()
+  }
+  console.log('PASS: short backlinks, exact context, scope, ambiguous and missing targets')
+  for (const mode of ['prefix', 'twoBlocks', 'wrongContext', 'extension', 'partial', 'embedded', 'switched', 'moved', 'double']) {
+    const x = setup(), f = x.flow
+    const link = mode === 'extension' ? 'Read/doc.md' : mode === 'partial' ? 'sub/doc' : path
+    const url = mode === 'extension' ? 'Words/VOC-bank.md#^ctx-a' : href('a')
+    x.body = 'A [[' + url + '|bank]]. ^p' + (mode === 'prefix' ? '2' : mode === 'twoBlocks' ? '\r\n\r\nOther ^p' : '')
+    if (mode === 'partial') x.file.path = 'Read/sub/doc.md'
+    f.app.vault.getFileByPath = p => p === x.file.path ? x.file : null
+    f.app.metadataCache = {getFirstLinkpathDest: name => name === link ? x.file : null}
+    f.store.read = async () => ({contexts:[{id:'a',path:link+'.md',block:'p'}]})
+    if (mode === 'switched' || mode === 'moved') f.app.vault.read = async () => {
+      if (mode === 'switched') x.current = {file:{path:source}}
+      else x.file.path = 'Other/doc.md'
+      return x.body
+    }
+    if (mode === 'embedded') {
+      await x.mount('embed', url)
+      x.links[0].closest = () => ({})
+    }
+    await x.mount('a', url)
+    const go = () => f.back(source, link, 'p', mode === 'wrongContext' ? 'b' : 'a')
+    if (mode === 'double') await Promise.all([go(), go()])
+    else await go()
+    await advance(4000)
+    const ok = ['extension', 'partial', 'embedded', 'double'].includes(mode)
+    assert.equal(x.opened, ok ? 1 : 0, mode)
+    assert.deepEqual(x.flashes, ok ? ['a'] : [], mode)
+    x.clean()
+  }
+  console.log('PASS: exact blocks, stale contexts, extensions, partial paths, embeds, switched views, double clicks')
   const results = []
   for (const delay of [0, 350, 900, 1600]) {
     const x = setup()

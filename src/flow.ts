@@ -2045,42 +2045,66 @@ export class Flow {
   }
   private cancelBack?: () => void
   async back(source: string, path: string, block: string, ctx?: string, host = source) {
-    const { vault, workspace } = this.app
+    const { vault, workspace, metadataCache } = this.app
     const folder = this.l.cfg.folder
+    const origin = this.l.current()
+    if (!origin || origin.file?.path !== host) return
     const { cancel, cleanup } = this.beginBack()
     const active = () => this.cancelBack === cancel && folder === this.l.cfg.folder &&
-      source.startsWith(folder + '/VOC-') && this.inScope(path + '.md')
+      source.startsWith(folder + '/VOC-') && this.l.enabled
+    const atOrigin = () => active() && this.l.current() === origin && origin.file?.path === host
     try {
       const entry = await this.store.read(source)
-      if (!active()) return cancel()
-      const file = vault.getFileByPath(path + '.md')
-      if (!entry || !file) throw Error('原文不可用')
-      const valid = () => active() && file.path === path + '.md' && vault.getFileByPath(file.path) === file
-      const text = await vault.read(file)
-      if (!valid() || this.l.current()?.file?.path !== host) return cancel()
-      const list = entry.contexts.filter(c => c.path === file.path && c.block === block)
-      if (!list.length || !text.includes('^' + block)) throw Error('原文位置已失效')
+      if (!atOrigin()) return cancel()
+      const list = entry?.contexts.filter(c => c.path === path + '.md' && c.block === block)
+      if (!list?.length || !/^[A-Za-z0-9-]+$/.test(block)) throw Error('原文位置已失效')
       const choices = ctx ? list.filter(c => c.id === ctx) : list
       const chosen = choices.length === 1 ? choices[0] : undefined
-      await workspace.openLinkText(path + '#^' + block, chosen ? source : host, false)
+      if (ctx && !chosen) throw Error('词条已变化，请重新打开词汇书')
+
+      // Resolve a shortened link relative to its entry, never relative to the book.
+      const exact = path.includes('/') && vault.getFileByPath(path + '.md')
+      const resolve = () => metadataCache.getFirstLinkpathDest(path, source)
+      const file = exact || resolve()
+      if (!file) throw Error('原文不可用，请检查返回链接')
+      const dest = file.path
+      if (!this.inScope(dest)) throw Error('原文不在当前采集范围，请检查文稿来源和子目录设置')
+      const valid = () => active() && this.inScope(dest) && file.path === dest &&
+        vault.getFileByPath(dest) === file && (!!exact || resolve() === file)
+      const text = await vault.read(file)
+      if (!atOrigin()) return cancel()
+      if (!valid()) throw Error('原文已变化，请重新点击返回原文')
+      const anchors = new RegExp('(?:^|[ \\t]+)\\^' + block + '[ \\t]*$', 'gm')
+      if (text.match(anchors)?.length !== 1) throw Error('原文段落标识缺失或重复，请检查返回链接')
+
+      // Either side may have been shortened independently by Obsidian.
+      const full = source.slice(0, -3)
+      const suffix = '#^ctx-' + (chosen?.id ?? '') + '|'
+      const alias = (body: string) => {
+        if (!chosen) return
+        const at = body.indexOf(suffix)
+        if (at < 0 || at !== body.lastIndexOf(suffix)) return
+        const open = body.lastIndexOf('[[', at)
+        if (open < 0) return
+        const link = body.slice(open + 2, at)
+        if (!link || /[\r\n[\]|#]/.test(link)) return
+        if (link !== full && link !== source && metadataCache.getFirstLinkpathDest(link, dest)?.path !== source) return
+        const start = at + suffix.length, end = body.indexOf(']]', start)
+        if (end <= start || /[\r\n[\]]/.test(body.slice(start, end))) return
+        const tail = body.slice(end + 2).split(/\r?\n[ \t]*\r?\n/, 1)[0]
+        if (!tail.trimEnd().endsWith('^' + block)) return
+        return { start, end, href: body.slice(open + 2, start - 1) }
+      }
+      const match = alias(text)
+      if (!exact && !match) throw Error('无法核对原文中的词条链接和段落，请检查返回链接')
+      await workspace.openLinkText(dest.slice(0, -3) + '#^' + block, chosen ? source : host, false)
       const view = this.l.current()
       if (!valid() || !view || view.file !== file) return cancel()
       const paragraph = () => {
         if (valid() && this.l.current() === view && view.file === file) new Notice('仅定位到原段落')
         cancel()
       }
-      if (!chosen) return paragraph()
-      const href = source.slice(0, -3) + '#^ctx-' + chosen.id
-      const token = '[[' + href + '|'
-      const alias = (body: string) => {
-        const at = body.indexOf(token)
-        if (at < 0 || at !== body.lastIndexOf(token)) return
-        const start = at + token.length, end = body.indexOf(']]', start)
-        if (end <= start || /[\r\n[\]]/.test(body.slice(start, end))) return
-        const tail = body.slice(end + 2).split(/\r?\n[ \t]*\r?\n/, 1)[0]
-        if (!tail.trimEnd().endsWith('^' + block)) return
-        return { start, end }
-      }
+      if (!chosen || !match) return paragraph()
       if (view.getMode() === 'source') {
         const ed = view.editor, range = alias(ed.getValue())
         if (!range) return paragraph()
@@ -2091,10 +2115,10 @@ export class Flow {
       }
 
       const links = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>('a[data-href]'))
-        .filter(a => a.dataset.href === href)
+        .filter(a => a.dataset.href === match.href && !a.closest('.internal-embed,.markdown-embed'))
       await this.followPreview(view, valid, links, async () => {
         const latest = await vault.read(file)
-        return !!alias(latest) && !!alias(view.getViewData())
+        return alias(latest)?.href === match.href && alias(view.getViewData())?.href === match.href
       }, a => {
         a.addClass('vl-flash')
         return () => a.removeClass('vl-flash')

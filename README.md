@@ -1,10 +1,10 @@
 # Vocabulary Lab
 
-[中文说明](#中文说明) · [Install in Obsidian](https://community.obsidian.md/plugins/vocabulary-lab) · [Download ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.76/downloads/vocabulary-lab-0.19.76.zip) · [Release notes](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.76) · [Issues](https://github.com/canomo-code/vocabulary-lab/issues)
+[中文说明](#中文说明) · [Install in Obsidian](https://community.obsidian.md/plugins/vocabulary-lab) · [Download ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.78/downloads/vocabulary-lab-0.19.78.zip) · [Release notes](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.78) · [Issues](https://github.com/canomo-code/vocabulary-lab/issues)
 
 Vocabulary Lab helps you learn English from the notes you read in Obsidian. Save a word or phrase with its sentence, group examples by meaning, and follow each example back to its source paragraph. You can collect, edit, search, and review vocabulary offline without an account or API key.
 
-**Version 0.19.76** · Obsidian 1.14.4 or later · Chinese interface · Tested on Windows and Android · iOS untested
+**Version 0.19.78** · Obsidian 1.14.4 or later · Chinese interface · Tested on Windows and Android · iOS untested
 
 <p align="center">
   <img src="docs/images/android/menu.png" width="300" alt="Tap bank in a reading note to look it up, edit it, or keep a draft">
@@ -26,7 +26,7 @@ Vocabulary Lab helps you learn English from the notes you read in Obsidian. Save
 2. Create two folders in your vault. Under **Settings → Vocabulary Lab → 目录与采集范围**, add `Reading` to **文稿来源** (sources) and choose `Words` for **词条保存到** (entry folder).
 3. In `Reading/By the River.md`, write *They sat on the bank of the river.* In Reading view, click or tap **bank**. For a phrase, select the full text.
 4. Choose **收集并编辑** (collect and edit), enter *河岸* as the Chinese definition, and select **确认保存** (save).
-5. Run **打开词汇书** (open vocabulary book) from the command palette. Search for *河岸* and select **返回原文** (return to source) to revisit the paragraph.
+5. Run **打开词汇书** (open vocabulary book) from the command palette. Search for *河岸* and select **返回原文** (return to source) to revisit the paragraph. Short links that contain only the note name also work. If the source is outside the configured folders, check **文稿来源** and **包含子目录**.
 
 **Saving changes the source note.** Vocabulary Lab creates `Words/VOC-bank.md`, links the original word to this particular example, and adds a block ID to the paragraph if needed. The link displays the original spelling.
 
@@ -35,7 +35,7 @@ When you read *The bank approved the loan*, save **bank** under a new sense, *�
 <details>
 <summary>Manual installation and updates</summary>
 
-Extract the [installation ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.76/downloads/vocabulary-lab-0.19.76.zip) into your vault’s `.obsidian/plugins/` folder. Check that `main.js`, `manifest.json`, and `styles.css` sit directly inside `.obsidian/plugins/vocabulary-lab/`. Restart Obsidian and enable the plugin.
+Extract the [installation ZIP](https://github.com/canomo-code/vocabulary-lab/raw/0.19.78/downloads/vocabulary-lab-0.19.78.zip) into your vault’s `.obsidian/plugins/` folder. Check that `main.js`, `manifest.json`, and `styles.css` sit directly inside `.obsidian/plugins/vocabulary-lab/`. Restart Obsidian and enable the plugin.
 
 For manual updates, disable the plugin, replace those three files, and keep `data.json`. Update every device before editing shared notes. Versions earlier than 0.19.0 cannot read the v3 entry format.
 
@@ -74,7 +74,7 @@ Under **AI 释义**, configure DeepSeek or a compatible Chat Completions service
 
 ## 中文说明
 
-[社区安装](https://community.obsidian.md/plugins/vocabulary-lab) · [下载 0.19.76 安装包](https://github.com/canomo-code/vocabulary-lab/raw/0.19.76/downloads/vocabulary-lab-0.19.76.zip) · [版本说明](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.76) · [安装与更新](#安装与更新) · [首次收录](#首次收录) · [AI 与隐私](#ai-与隐私) · [常见问题](#常见问题)
+[社区安装](https://community.obsidian.md/plugins/vocabulary-lab) · [下载 0.19.78 安装包](https://github.com/canomo-code/vocabulary-lab/raw/0.19.78/downloads/vocabulary-lab-0.19.78.zip) · [版本说明](https://github.com/canomo-code/vocabulary-lab/releases/tag/0.19.78) · [安装与更新](#安装与更新) · [首次收录](#首次收录) · [AI 与隐私](#ai-与隐私) · [常见问题](#常见问题)
 
 Vocabulary Lab 是一款用于英文阅读和听力文稿学习的 Obsidian 插件。你可以在原文中收录单词和短语，按义项整理例句，复习时从每条例句返回对应段落。词条以 Markdown 笔记保存在当前库中，手动收录、编辑、检索和复习均可离线完成。
 
@@ -126,7 +126,7 @@ Vocabulary Lab 是一款用于英文阅读和听力文稿学习的 Obsidian 插�
 1. 在库中新建 `Reading` 和 `Words` 两个文件夹。打开 **设置 → Vocabulary Lab → 目录与采集范围**，在「文稿来源」中添加 `Reading`，将「词条保存到」设为 `Words`。
 2. 在 `Reading/By the River.md` 中写入 *They sat on the bank of the river.*，切换到阅读视图。
 3. 单击或轻点 **bank**，选择 **收集并编辑**。在「中文释义」中填入「河岸」，核对原形与例句，点击 **确认保存**。
-4. 在命令面板运行 **打开词汇书**，搜索「河岸」。点击例句下的 **返回原文**，即可回到刚才的段落。
+4. 在命令面板运行 **打开词汇书**，搜索「河岸」。点击例句下的 **返回原文**，即可回到刚才的段落。只写笔记名的短链接也能识别。如果提示原文不在采集范围，请检查「文稿来源」和「包含子目录」。
 
 <p align="center">
   <img src="docs/images/android/settings.png" width="300" alt="在设置首页将文稿来源设为 Reading Lab/Reading，词条目录设为 Reading Lab/Words">
