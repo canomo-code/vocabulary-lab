@@ -539,10 +539,10 @@ class Panel extends PluginSettingTab {
 
   private refreshBook?: () => void
   getSettingDefinitions(): SettingDefinitionItem[] {
-    const group = (heading: string, items: SettingGroupItem[]): SettingDefinitionItem => ({
+    const group = (heading: string, items: SettingGroupItem[], cls = 'vl-settings'): SettingDefinitionItem => ({
       type: 'group',
       heading,
-      cls: 'vl-settings',
+      cls,
       items,
     })
     const section = (
@@ -610,7 +610,7 @@ class Panel extends PluginSettingTab {
       },
     })
     return [
-      group('词汇书', [section('打开词汇书', ['创建词汇书'], (el) => this.bookSettings(el))]),
+      group('词汇书', [section('打开词汇书', ['创建词汇书'], (el) => this.bookSettings(el))], 'vl-settings vl-book-group'),
       group('目录与采集范围', [
         section(
           '采集范围与词条目录',
@@ -644,6 +644,7 @@ class Panel extends PluginSettingTab {
             icon: 'list-filter',
             summary: () => '查词、收录与原文小窗',
             render: (el) => {
+              el.addClass('vl-link-list')
               for (const page of [quick, collect, card]) pageLink(el.createDiv(), page)
             },
           },
@@ -769,6 +770,7 @@ class Panel extends PluginSettingTab {
   private bookSettings(el: HTMLElement) {
     const l = this.lab,
       c = l.cfg
+    el.addClass('vl-link-row')
     const launch = el.createEl('button', { cls: 'vl-page-link vl-open-book' })
     setIcon(launch.createSpan('vl-nav-icon'), 'book-open')
     const body = launch.createSpan('vl-nav-body')
@@ -824,6 +826,7 @@ class Panel extends PluginSettingTab {
       walk(this.app.vault.getRoot())
       return out.sort()
     }
+    el.addClass('vl-range-section')
     const ranges = el.createDiv('vl-ranges')
     const closePicker = () => {
       ranges.querySelector('.vl-picker')?.remove()
@@ -844,7 +847,7 @@ class Panel extends PluginSettingTab {
         const box = ranges.createDiv('vl-range vl-range-' + role)
         const head = box.createDiv('vl-range-head')
         head.createSpan({ text: multi ? '文稿来源' : book ? '词汇书保存到' : '词条保存到' })
-        const toggle = head.createEl('button', { cls: 'vl-action' })
+        const toggle = (multi ? head : box).createEl('button', { cls: 'vl-action' })
         setIcon(toggle.createSpan(), multi ? 'plus' : 'chevrons-up-down')
         toggle.createSpan({ text: multi ? '添加目录' : selected ? '更换' : '选择目录' })
         const paths = box.createDiv('vl-paths')

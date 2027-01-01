@@ -71,12 +71,12 @@ type Candidates = { q: string; scope: string; ready: boolean; words: Hit[]; body
 
 // Keep the original example markup and link handlers intact, even when a
 // phrase spans the marked source word. Skip field labels and other senses.
-function matchRange(hit: HTMLElement, query: string, offset?: number) {
-  const value = hit.matches('article') ? hit.querySelector('h1 > a')
+function matchRange(hit: HTMLElement, query: string, offset?: number): Range | undefined {
+  const value: Element | null = hit.matches('article') ? hit.querySelector('h1 > a')
     : hit.matches('.vl-field') ? hit.lastElementChild
     : hit.querySelector('blockquote > p') ?? hit
   if (!value) return
-  const doc = value.ownerDocument
+  const doc: Document = value.ownerDocument
   const walker = doc.createTreeWalker(value, NodeFilter.SHOW_TEXT)
   const nodes: Text[] = []
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -299,7 +299,7 @@ export function bookSearch(
   }
   function draw() {
     const version = ++drawing
-    const fragment = menu.ownerDocument.createDocumentFragment()
+    const fragment = menu.ownerDocument.adoptNode(createFragment())
     menu.hidden = false
     wrap.addClass('vl-search-open')
     input.setAttribute('aria-expanded', 'true')

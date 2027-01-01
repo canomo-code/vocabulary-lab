@@ -10,6 +10,7 @@ export type Page = {
 // Settings can live in a separate native sheet or desktop window. Render in
 // the originating document and keep the previous page's controls mounted.
 export function pageLink(el: HTMLElement, page: Page, searchOnly = false) {
+  el.addClass('vl-link-row')
   const button = el.createEl('button', { cls: 'vl-page-link' })
   setIcon(button.createSpan('vl-nav-icon'), page.icon)
   const body = button.createSpan('vl-nav-body')
@@ -39,6 +40,7 @@ export function pageLink(el: HTMLElement, page: Page, searchOnly = false) {
     }
     root.querySelector<HTMLButtonElement>('.vl-picker-close')?.click()
     const scroll = root.scrollTop
+    root.addClass('vl-page-open')
     const view = (current = root.createDiv('vl-page'))
     const back = view.createEl('button', {
       cls: 'vl-back',
@@ -60,6 +62,7 @@ export function pageLink(el: HTMLElement, page: Page, searchOnly = false) {
       }
       root.scrollTop = scroll
       const parent = root.querySelector<HTMLElement>(':scope > .vl-page:last-child')
+      if (!parent) root.removeClass('vl-page-open')
       if (parent) transition(parent, true)
       else
         for (const group of root.querySelectorAll<HTMLElement>(':scope > .vl-settings'))
@@ -86,7 +89,9 @@ export function pageLink(el: HTMLElement, page: Page, searchOnly = false) {
     observer.disconnect()
     if (current) {
       while (current.nextElementSibling?.hasClass('vl-page')) current.nextElementSibling.remove()
+      const root = current.parentElement
       current.remove()
+      if (!root?.querySelector(':scope > .vl-page')) root?.removeClass('vl-page-open')
     }
   }
 }

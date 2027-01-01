@@ -124,7 +124,7 @@ class El {
     this.children = els
     for (const el of els) el.parentElement = this
   }
-  ownerDocument = { createDocumentFragment: () => new El() }
+  ownerDocument = { adoptNode: node => node }
   appendText() {}
   addClass(c) {
     if (c === 'vl-found') highlights.push(this)
@@ -152,6 +152,7 @@ global.IntersectionObserver = class {
     this.watching = false
   }
 }
+global.createFragment = () => new El()
 global.window = { clearTimeout() {}, setTimeout() {}, requestAnimationFrame: queueMicrotask }
 const begin = '<!-- vl-index -->',
   end = '<!-- /vl-index -->'

@@ -53,7 +53,7 @@ class El {
   replaceChildren(...els) {
     this.children = els
   }
-  ownerDocument = { createDocumentFragment: () => new El() }
+  ownerDocument = { adoptNode: node => node }
   appendText() {}
   getBoundingClientRect() {
     return { top: 0, bottom: 1 }
@@ -72,6 +72,7 @@ class El {
   setAttribute() {}
 }
 const { bookSearch } = load('book-search')
+global.createFragment = () => new El()
 global.window = { requestAnimationFrame: queueMicrotask }
 const tick = () => new Promise((r) => setImmediate(r))
 const row = (text, target) => [{ text, target, kind: 'zh', key: text, detail: '' }]

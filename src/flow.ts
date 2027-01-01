@@ -47,7 +47,9 @@ type BasketState = {
   progress?: HTMLButtonElement
 }
 function record(x: unknown): x is Record<string, unknown> {
-  return !!x && typeof x === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(x))
+  if (!x || typeof x !== 'object') return false
+  const proto: unknown = Object.getPrototypeOf(x)
+  return proto === Object.prototype || proto === null
 }
 function loadService(raw: unknown): Service {
   const data = record(raw) ? raw : {}
@@ -213,7 +215,7 @@ export class Flow {
         if (ids.has(x.id)) duplicates.add(x.id)
         ids.add(x.id)
       }
-      this.slots = drafts.map(raw => {
+      this.slots = drafts.map((raw: unknown) => {
         const d = loadDraft(raw)
         if (!d || duplicates.has(d.id)) return { raw }
         this.drafts.push(d)
@@ -572,7 +574,7 @@ export class Flow {
             p.textContent.split('\n').some(part => part.trim() === key)
         }),
         async () => (await this.app.vault.read(file)).replace(/\r\n/g, '\n') === body.replace(/\r\n/g, '\n'), p => {
-          const text = p.textContent!
+          const text = p.textContent
           const at = text.indexOf(key)
           if (at < 0 || at !== text.lastIndexOf(key)) return
           return indicateMatch(p, d.word, at + line.map.indexOf(hit.col) - line.visible.indexOf(key))
@@ -806,7 +808,7 @@ export class Flow {
         'vl-basket-row',
       )
       row.title = d.path + ' · ' + d.sentence
-      row.createSpan({ cls: 'vl-basket-word', text: d.word })
+      const word = row.createSpan({ cls: 'vl-basket-word', text: d.word })
       const status = row.createSpan({ cls: 'vl-basket-state' })
       const preview = row.createSpan({ cls: 'vl-basket-preview' })
       if (multipleSources)
@@ -836,6 +838,7 @@ export class Flow {
         const label = issue ?? d.status
         status.setText(label)
         status.hidden = label === '草稿'
+        word.setAttribute('data-vl-wide', String(status.hidden))
         if (issue && !inspect) {
           inspect = item.createDiv('vl-basket-inspect')
           const live = () => current() && this.drafts.includes(d) && this.usable(d)
@@ -979,7 +982,7 @@ export class Flow {
           new Notice('此处已有草稿，请在词篓中继续')
           return
         }
-        this.beginDraft(path, h, 'edit', rect, paragraph, origin, { lemma: entry.lemma, senseId })
+        void this.beginDraft(path, h, 'edit', rect, paragraph, origin, { lemma: entry.lemma, senseId })
       }, h.word)
       return
     }
@@ -1865,7 +1868,7 @@ export class Flow {
     // The mobile header starts a native exit animation before onClose fires.
     if (basket && Platform.isMobile)
       m.modalEl.querySelector('.modal-header-button')?.addEventListener('click', () => {
-        if (!busy) requestAnimationFrame(back)
+        if (!busy) m.modalEl.win.requestAnimationFrame(back)
       })
     void refresh()
     if (auto && !d.partial) ai.click()
@@ -2073,7 +2076,7 @@ export class Flow {
         const at = body.indexOf(token)
         if (at < 0 || at !== body.lastIndexOf(token)) return
         const start = at + token.length, end = body.indexOf(']]', start)
-        if (end <= start || /[\r\n\[\]]/.test(body.slice(start, end))) return
+        if (end <= start || /[\r\n[\]]/.test(body.slice(start, end))) return
         const tail = body.slice(end + 2).split(/\r?\n[ \t]*\r?\n/, 1)[0]
         if (!tail.trimEnd().endsWith('^' + block)) return
         return { start, end }
@@ -2302,8 +2305,7 @@ export class Flow {
         status.setText('请核对全文中的手写备注后再确认。')
         const details = info.createEl('details')
         details.createEl('summary', { text: '查看完整正文（含手写备注）' })
-        const body = details.createEl('pre', { text: result.body })
-        body.style.cssText = 'max-height:30vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere'
+        details.createEl('pre', { cls: 'vl-withdraw-preview', text: result.body })
         preview = result
         ok.disabled = false
       }).catch((e) => {

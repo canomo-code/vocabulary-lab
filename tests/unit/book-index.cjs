@@ -102,7 +102,7 @@ class El {
     this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, el)
     el.parentElement = this
   }
-  ownerDocument = { createDocumentFragment: () => new El() }
+  ownerDocument = { adoptNode: node => node }
   appendText() {}
   addClass() {}
   append() {}
@@ -121,6 +121,7 @@ global.IntersectionObserver = class {
   disconnect() {}
   unobserve() {}
 }
+global.createFragment = () => new El()
 global.window = { clearTimeout() {}, setTimeout() {} }
 const begin = '<!-- vl-index -->',
   end = '<!-- /vl-index -->'

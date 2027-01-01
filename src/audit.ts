@@ -47,7 +47,7 @@ export async function auditLibrary(l: Lab, signal: AbortSignal) {
   const targets = new Map(entries.map(e => [e.path, e.check]))
   let batch = 0
   const pause = async () => {
-    if (++batch % 8 === 0) await new Promise(resolve => setTimeout(resolve, 0))
+    if (++batch % 8 === 0) await new Promise(resolve => window.setTimeout(resolve, 0))
   }
   for (const {file, path, check} of entries) {
     await pause()

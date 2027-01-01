@@ -344,7 +344,7 @@ export class Book {
           dialog.setTitle('更新词汇书目录')
           const show = (name: string, rows: string[]) => {
             dialog.contentEl.createEl('h4', { text: name + ' ' + rows.length + ' 项' })
-            for (const text of rows) dialog.contentEl.createEl('div', { text })
+            for (const text of rows) dialog.contentEl.createDiv({ text })
           }
           show('移除', removed)
           show('新增', difference(links, preview.lines))
@@ -921,7 +921,7 @@ export class Book {
             }
             if (!article) {
               if (typeof entry === 'string') setBodyFailure(file, entry)
-              const message = root.ownerDocument.createDocumentFragment()
+              const message = root.ownerDocument.adoptNode(createFragment())
               message.createSpan({ text: '无法读取或解析' })
               message.createEl('button', { text: '打开原笔记' }).onclick = () => {
                 if (!current() || ticket !== request) return

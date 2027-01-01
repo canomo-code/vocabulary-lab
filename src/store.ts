@@ -14,7 +14,6 @@ import {
   legal,
   fold,
   requireOk,
-  damaged,
   conflict,
 } from './entry-format'
 export {

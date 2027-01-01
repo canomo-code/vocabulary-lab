@@ -32,7 +32,7 @@ export function floatBasket(button: HTMLElement) {
   area.appendChild(button)
   // Use the host's timing, including theme overrides. Obsidian owns the scroll state.
   const navbar = doc.querySelector('.mobile-navbar')
-  if (navbar) area.style.transition = win.getComputedStyle(navbar).transition
+  if (navbar) area.setCssProps({ '--vl-navbar-transition': win.getComputedStyle(navbar).transition })
   const viewport = win.visualViewport
   const resize = () => {
     const inset = viewport ? Math.max(0, win.innerHeight - viewport.height - viewport.offsetTop) : 0

@@ -7,8 +7,8 @@ const mods={}
 function load(name){
   if(mods[name])return mods[name]
   const out=mods[name]={}
-  Function('exports','require',ts.transpile(fs.readFileSync('src/'+name+'.ts','utf8'),
-    {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}))(out,k=>k==='obsidian'?{TFile,TFolder,Modal:class{}}:load(k.slice(2)))
+  Function('exports','require','window',ts.transpile(fs.readFileSync('src/'+name+'.ts','utf8'),
+    {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}))(out,k=>k==='obsidian'?{TFile,TFolder,Modal:class{}}:load(k.slice(2)),{setTimeout})
   return out
 }
 const {parse,changeEntry}=load('entry-format'),{linkCounts,plan}=load('store')
